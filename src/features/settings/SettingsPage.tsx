@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Slider, Toggle, useUi } from "../../components/ui";
 import { api } from "../../lib/api";
 import type { Settings } from "../../lib/types";
+import { UpdatePanel } from "./UpdatePanel";
 import { AiKeys } from "./AiKeys";
 
 export function SettingsPage() {
@@ -67,6 +68,7 @@ export function SettingsPage() {
             value={draft.launchAtStartup} onChange={(launchAtStartup) => set({ launchAtStartup })}
           />
         </section>
+        <UpdatePanel auto={draft.checkUpdates} onAuto={(checkUpdates) => set({ checkUpdates })} />
         <AiKeys />
       </div>
     </>

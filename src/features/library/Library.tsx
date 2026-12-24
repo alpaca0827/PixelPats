@@ -1,32 +1,36 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { Copy, Download, FolderOpen, Pencil, Play, Plus, Search, Sparkles, Trash2, Upload } from "lucide-react";
+import { Copy, Download, FolderOpen, Pencil, Play, Plus, Search, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { Player } from "../../components/Player";
 import { useUi } from "../../components/ui";
 import { preview } from "../../lib/animation";
 import { api } from "../../lib/api";
-import { newCharacter, type Character, type Instance } from "../../lib/types";
+import type { Character, Instance } from "../../lib/types";
 
 interface Props {
   characters: Character[] | undefined;
   instances: Instance[];
   onEdit: (c: Character) => void;
-  onGenerate: () => void;
+  onCreate: () => void;
   onChanged: () => Promise<void>;
   onImport: (paths: string[]) => Promise<void>;
 }
 
-export function Library({ characters, instances, onEdit, onGenerate, onChanged, onImport }: Props) {
+/** 가져올 캐릭터 파일을 고른다. 취소하면 null. */
+export const pickPackages = () =>
+  open({
+    multiple: true,
+    filters: [{ name: "캐릭터 패키지, 시메지 압축 파일", extensions: ["pixelpot", "zip"] }],
+  });
+
+export function Library({ characters, instances, onEdit, onCreate, onChanged, onImport }: Props) {
   const ui = useUi();
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const shown = (characters ?? []).filter((c) => `${c.name} ${c.author}`.toLowerCase().includes(q));
 
   const pickFiles = async () => {
-    const paths = await open({
-      multiple: true,
-      filters: [{ name: "캐릭터 패키지, 시메지 압축 파일", extensions: ["pixelpot", "zip"] }],
-    });
+    const paths = await pickPackages();
     if (paths) await onImport(paths);
   };
   const pickFolder = async () => {
@@ -64,12 +68,11 @@ export function Library({ characters, instances, onEdit, onGenerate, onChanged, 
         </label>
         <button onClick={() => void ui.attempt(pickFolder())}><FolderOpen size={16} /> 시메지 폴더</button>
         <button onClick={() => void ui.attempt(pickFiles())}><Download size={16} /> 가져오기</button>
-        <button className="ai" onClick={onGenerate}><Sparkles size={16} /> AI로 생성하기</button>
-        <button className="primary" onClick={() => onEdit(newCharacter())}><Plus size={16} /> 새 캐릭터</button>
+        <button className="primary" onClick={onCreate}><Plus size={16} /> 새로 만들기</button>
       </header>
       {characters && shown.length === 0 && (
         <div className="empty">
-          {q ? "찾는 캐릭터가 없습니다." : "캐릭터가 없습니다. 새로 만들거나 파일을 끌어다 놓으세요."}
+          {q ? "찾는 캐릭터가 없습니다." : "캐릭터가 없습니다. 새로 만들거나, 그림이나 캐릭터 파일을 끌어다 놓으세요."}
         </div>
       )}
       <ul className="grid">

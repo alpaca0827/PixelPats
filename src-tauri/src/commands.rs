@@ -2,13 +2,15 @@
 //! 짝이 되는 TypeScript 래퍼는 `src/lib/api.ts`에 있다.
 
 use crate::ai;
+use crate::codex;
 use crate::engine::{Asset, Command, Engine};
 use crate::error::{Error, Result};
 use crate::model::{Character, Instance, Settings};
 use crate::package;
 use crate::store::{ImageInfo, Store};
+use crate::update;
 use std::path::PathBuf;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
 pub fn asset(store: &Store, id: &str) -> Result<Asset> {
@@ -57,6 +59,12 @@ pub fn put_image(store: State<Store>, request: tauri::ipc::Request) -> Result<Im
 #[tauri::command(async)]
 pub fn get_image(store: State<Store>, hash: String) -> Result<tauri::ipc::Response> {
     Ok(tauri::ipc::Response::new(store.image(&hash)?))
+}
+
+/// 관리 창에 끌어다 놓은 이미지 파일을 읽는다. 이미지가 아닌 파일의 내용은 돌려주지 않는다.
+#[tauri::command(async)]
+pub fn read_image_file(path: PathBuf) -> Result<tauri::ipc::Response> {
+    Ok(tauri::ipc::Response::new(package::read_image_file(&path)?))
 }
 
 #[tauri::command(async)]
@@ -140,8 +148,8 @@ pub fn save_settings(
 
 /// 키가 등록된 AI 서비스. 키 자체는 돌려주지 않는다.
 #[tauri::command(async)]
-pub fn ai_services() -> Vec<ai::Provider> {
-    ai::configured()
+pub fn ai_services(store: State<Store>) -> Result<Vec<ai::Provider>> {
+    Ok(ai::configured(store.codex()?))
 }
 
 /// `secret`이 비어 있으면 등록된 키를 지운다.
@@ -152,8 +160,54 @@ pub fn set_ai_key(provider: ai::Provider, account: String, secret: String) -> Re
 
 /// 오래 걸리므로 다른 명령이 쓰는 스레드를 막지 않게 따로 실행한다.
 #[tauri::command]
-pub async fn generate_image(request: ai::Request) -> Result<ai::Generated> {
-    tauri::async_runtime::spawn_blocking(move || ai::generate(request))
+pub async fn generate_image(app: AppHandle, request: ai::Request) -> Result<ai::Generated> {
+    let codex = app.state::<Store>().codex()?;
+    tauri::async_runtime::spawn_blocking(move || ai::generate(request, codex))
         .await
         .map_err(|_| Error::invalid("그림을 만들다가 문제가 생겼습니다."))?
+}
+
+#[tauri::command(async)]
+pub fn codex_state() -> codex::State {
+    codex::state()
+}
+
+/// 이 앱에서 Codex를 쓸지 정한다. Codex의 로그인은 바꾸지 않는다.
+#[tauri::command(async)]
+pub fn set_codex(store: State<Store>, on: bool) -> Result<()> {
+    store.set_codex(on)
+}
+
+#[tauri::command]
+pub async fn codex_login() -> Result<()> {
+    tauri::async_runtime::spawn_blocking(codex::login)
+        .await
+        .map_err(|_| Error::invalid("로그인하지 못했습니다."))?
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateState {
+    version: String,
+    configured: bool,
+    found: Option<update::Info>,
+}
+
+#[tauri::command(async)]
+pub fn update_state(app: AppHandle) -> UpdateState {
+    UpdateState {
+        version: app.package_info().version.to_string(),
+        configured: update::configured(&app),
+        found: update::found(&app),
+    }
+}
+
+#[tauri::command]
+pub async fn check_update(app: AppHandle) -> Result<Option<update::Info>> {
+    update::check(&app).await
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Result<()> {
+    update::install(&app).await
 }

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { blank, CLEAR, drawLine, drawLineInto, flipX, floodFill, fromHex, getPixel, shift, sliceSheet, toHex, type Rgba } from "./pixels";
+import {
+  blank, CLEAR, crop, drawLine, drawLineInto, drawShape, erase, flipX, floodFill, fromHex, getPixel, place, replaceColor, resample,
+  rotateLeft, shift, sliceGrid, toHex, usedColors, visibleRect, type Rgba,
+} from "./pixels";
 import { frameAt } from "./animation";
 
 const RED: Rgba = [255, 0, 0, 255];
@@ -41,11 +44,39 @@ describe("pixels", () => {
     expect(getPixel(flipX(a), 3, 0)).toEqual(RED);
     expect(getPixel(shift(a, 1, 2), 1, 2)).toEqual(RED);
   });
-  it("시트를 자르고 빈 칸은 버린다", () => {
-    const sheet = drawLine(blank(8, 4), 5, 1, 5, 1, 1, RED);
-    const cells = sliceSheet(sheet, 2, 1);
-    expect(cells).toHaveLength(1);
-    expect(getPixel(cells[0], 1, 1)).toEqual(RED);
+  it("시트를 자르고 빈 칸은 표시한다", () => {
+    const sheet = drawLine(blank(8, 8), 5, 1, 5, 1, 1, RED);
+    const cells = sliceGrid(sheet, 2, 2);
+    expect(cells.map((r) => r.map(Boolean))).toEqual([[false, true], [false, false]]);
+    expect(getPixel(cells[0][1]!, 1, 1)).toEqual(RED);
+  });
+  it("떼어 낸 조각을 밖으로 옮겼다 되돌려도 그대로다", () => {
+    const p = drawLine(blank(6, 6), 1, 1, 4, 4, 1, RED);
+    const area = { x: 1, y: 1, width: 2, height: 2 };
+    const [base, piece] = [erase(p, area), crop(p, area)];
+    expect(getPixel(base, 1, 1)).toEqual(CLEAR);
+    expect(getPixel(base, 3, 3)).toEqual(RED);
+    expect(visibleRect(place(base, piece, -9, 0))).toEqual({ x: 3, y: 3, width: 2, height: 2 });
+    expect(place(base, piece, 1, 1).data).toEqual(p.data);
+  });
+  it("도형은 끄는 방향과 상관없고 속을 비울 수 있다", () => {
+    const a = drawShape(blank(9, 9), "rect", 6, 6, 1, 1, 1, RED, false);
+    expect(a.data).toEqual(drawShape(blank(9, 9), "rect", 1, 1, 6, 6, 1, RED, false).data);
+    expect(getPixel(a, 3, 3)).toEqual(CLEAR);
+    expect(visibleRect(a)).toEqual({ x: 1, y: 1, width: 6, height: 6 });
+    const circle = drawShape(blank(9, 9), "ellipse", 0, 0, 8, 8, 1, RED, true);
+    expect(getPixel(circle, 0, 0)).toEqual(CLEAR);
+    expect(getPixel(circle, 4, 4)).toEqual(RED);
+  });
+  it("같은 색만 바꾸고 많이 쓴 순서로 센다", () => {
+    const p = drawLine(drawLine(blank(4, 4), 0, 0, 3, 0, 1, RED), 0, 1, 0, 1, 1, [0, 0, 255, 255]);
+    expect(usedColors(p, 9)).toEqual(["#ff0000", "#0000ff"]);
+    expect(usedColors(replaceColor(p, "#ff0000", "#00ff00"), 9)).toEqual(["#00ff00", "#0000ff"]);
+  });
+  it("늘이고 돌린다", () => {
+    const p = drawLine(blank(3, 2), 2, 0, 2, 0, 1, RED);
+    expect(visibleRect(resample(p, 6, 4))).toEqual({ x: 4, y: 0, width: 2, height: 2 });
+    expect(getPixel(rotateLeft(p), 0, 0)).toEqual(RED);
   });
   it("색상 변환", () => expect(toHex(fromHex("#0a1bff"))).toBe("#0a1bff"));
 });

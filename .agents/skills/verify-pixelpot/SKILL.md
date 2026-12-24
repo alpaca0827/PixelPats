@@ -30,7 +30,7 @@ powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1
 
 마스코트 그림을 고칠 때는 `$env:PIXELPOT_SHEET`에 저장할 경로를 주고 `cargo test --manifest-path src-tauri/Cargo.toml --lib export_sheet -- --ignored`를 실행하면 모든 프레임이 한 장으로 나온다. 앱 아이콘은 `npm run icon`으로 다시 만든다.
 
-AI로 생성하기는 `node scripts/mock-ai.mjs`를 켜고 `PIXELPOT_DATA_DIR`과 `PIXELPOT_AI_BASE=http://127.0.0.1:8799`로 앱을 실행하면 실제 API 키 없이 확인할 수 있다. 개발용 키는 `PixelPot-dev/` 이름으로 따로 저장되니 끝나면 설정에서 지운다.
+AI로 그리기는 `node scripts/mock-ai.mjs`를 켜고 `PIXELPOT_DATA_DIR`과 `PIXELPOT_AI_BASE=http://127.0.0.1:8799`로 앱을 실행하면 실제 API 키 없이 확인할 수 있다. 개발용 키는 `PixelPot-dev/` 이름으로 따로 저장되니 끝나면 설정에서 지운다.
 
 ## 3. 관리 창 직접 조사
 
@@ -49,3 +49,7 @@ node scripts/inspect.mjs eval "await window.__TAURI_INTERNALS__.invoke('list_cha
 - 실행 중인 exe는 덮어쓸 수 없어 빌드가 실패한다. 다른 프로필(debug/release)로 빌드한다.
 - 엔진은 끌기를 실제 마우스 커서 위치로 판단한다. 창 메시지로 끌기를 흉내 내면 사용자의 마우스 움직임이 섞인다. 끌기와 던지기는 사람이 확인한다.
 - 캐릭터 창은 `PixelPotPet` 클래스의 레이어드 창이다. `PrintWindow`에 플래그 2를 주면 그 창만 캡처된다.
+
+## Codex 등록 확인
+
+`node scripts/mock-ai.mjs`를 켜고 `PIXELPOT_DATA_DIR`, `CODEX_HOME`(빈 폴더), `PIXELPOT_CODEX`(`scripts\mock-codex.cmd`의 절대 경로)를 정해 앱을 켠다. `CODEX_HOME`에 `mock-limit` 파일을 만들면 한도 초과를 흉내 낸다. 사용자의 실제 Codex 계정으로 시험하지 않는다.

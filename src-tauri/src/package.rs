@@ -50,6 +50,22 @@ pub fn read_entry<R: Read + Seek>(
     Ok(out)
 }
 
+/// 끌어다 놓은 이미지 파일을 읽는다. 확장자가 아니라 내용으로 이미지인지 확인한다.
+pub fn read_image_file(path: &Path) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    File::open(path)?.take(MAX_IMAGE + 1).read_to_end(&mut out)?;
+    if out.len() as u64 > MAX_IMAGE {
+        return Err(Error::invalid(format!(
+            "이미지 파일은 {}MB까지 쓸 수 있습니다.",
+            MAX_IMAGE >> 20
+        )));
+    }
+    if image::guess_format(&out).is_err() {
+        return Err(Error::invalid("이미지 파일이 아닙니다."));
+    }
+    Ok(out)
+}
+
 fn image_path(hash: &str) -> String {
     format!("images/{hash}.png")
 }
@@ -146,6 +162,17 @@ mod tests {
     use super::*;
     use crate::builtin;
     use std::io::Cursor;
+
+    #[test]
+    fn dropped_file_must_be_an_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let (good, bad) = (dir.path().join("a.png"), dir.path().join("b.png"));
+        std::fs::write(&good, b"\x89PNG\r\n\x1a\n1234").unwrap();
+        std::fs::write(&bad, b"password=1234").unwrap();
+        assert!(read_image_file(&good).is_ok());
+        assert!(read_image_file(&bad).is_err());
+        assert!(read_image_file(dir.path()).is_err());
+    }
 
     #[test]
     fn round_trip_to_another_pc() {

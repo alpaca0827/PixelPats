@@ -1,13 +1,15 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { LayoutGrid, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
+import { LayoutGrid, Settings as SettingsIcon, WandSparkles, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { UpdateNotice } from "./components/UpdateNotice";
 import { useUi } from "./components/ui";
-import { CreatePage } from "./features/create/CreatePage";
+import { CreateHub } from "./features/create/CreateHub";
 import { Editor } from "./features/editor/Editor";
-import { Library } from "./features/library/Library";
+import { pickPackages, Library } from "./features/library/Library";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { api } from "./lib/api";
+import { isImagePath, readDropped } from "./lib/images";
 import type { Character, Instance } from "./lib/types";
 
 type Page = "library" | "create" | "settings";
@@ -19,6 +21,7 @@ export function App() {
   const [characters, setCharacters] = useState<Character[]>();
   const [instances, setInstances] = useState<Instance[]>([]);
   const [dropping, setDropping] = useState(false);
+  const [pictures, setPictures] = useState<File[]>();
 
   const refresh = useCallback(async () => {
     const list = await ui.attempt(api.listCharacters());
@@ -47,19 +50,33 @@ export function App() {
     return () => subscriptions.forEach((s) => void s.then((off) => off()));
   }, [ui, refresh]);
 
-  // 편집하거나 사진을 고르는 중에는 파일을 끌어다 놓아도 가져오지 않는다.
-  const canDrop = !editing && page !== "create";
+  const drop = useCallback(
+    async (paths: string[]) => {
+      const images = paths.filter(isImagePath);
+      const others = paths.filter((p) => !isImagePath(p));
+      if (others.length) await importPaths(others);
+      const files = images.length ? await ui.attempt(readDropped(images)) : undefined;
+      if (files) {
+        setPage("create");
+        setPictures(files);
+      }
+    },
+    [ui, importPaths],
+  );
+
+  // 편집기는 끌어다 놓은 그림을 프레임으로 직접 받는다.
+  const canDrop = !editing;
   useEffect(() => {
     if (!canDrop) return;
     const sub = getCurrentWebview().onDragDropEvent(({ payload }) => {
       setDropping(payload.type === "enter" || payload.type === "over");
-      if (payload.type === "drop") void importPaths(payload.paths);
+      if (payload.type === "drop") void drop(payload.paths);
     });
     return () => {
       setDropping(false);
       void sub.then((off) => off());
     };
-  }, [canDrop, importPaths]);
+  }, [canDrop, drop]);
 
   if (editing) {
     return (
@@ -84,11 +101,12 @@ export function App() {
           <LayoutGrid size={18} /> 라이브러리
         </button>
         <button aria-current={page === "create"} onClick={() => setPage("create")}>
-          <Sparkles size={18} /> AI로 생성하기
+          <WandSparkles size={18} /> 만들기
         </button>
         <button aria-current={page === "settings"} onClick={() => setPage("settings")}>
           <SettingsIcon size={18} /> 설정
         </button>
+        <UpdateNotice />
         <section className="running">
           <h2>바탕화면 <span>{instances.length}</span></h2>
           {running.length === 0 && <p className="muted">나와 있는 캐릭터가 없습니다.</p>}
@@ -114,23 +132,31 @@ export function App() {
       <main>
         {/* 설정에 다녀와도 만들던 그림이 남도록 화면만 숨긴다. */}
         <div hidden={page !== "create"}>
-          <CreatePage
-            active={page === "create"} onSettings={() => setPage("settings")}
-            onCreated={(c) => {
+          <CreateHub
+            active={page === "create"} dropped={pictures} onSettings={() => setPage("settings")}
+            onImport={() => void ui.attempt(pickPackages()).then(async (paths) => {
+              if (!paths?.length) return;
+              await importPaths(paths);
               setPage("library");
-              setEditing(c);
+            })}
+            onDraft={setEditing}
+            onDone={(c, edit) => {
+              setPage("library");
+              if (edit) return setEditing(c);
+              void refresh();
+              void ui.attempt(api.spawn(c.id).then(() => ui.toast(`'${c.name}' 캐릭터를 만들어 바탕화면에 불렀습니다.`)));
             }}
           />
         </div>
         {page === "library" && (
           <Library
             characters={characters} instances={instances}
-            onEdit={setEditing} onGenerate={() => setPage("create")} onChanged={refresh} onImport={importPaths}
+            onEdit={setEditing} onCreate={() => setPage("create")} onChanged={refresh} onImport={importPaths}
           />
         )}
         {page === "settings" && <SettingsPage />}
       </main>
-      {dropping && <div className="drop">여기에 놓으면 캐릭터를 가져옵니다</div>}
+      {dropping && <div className="drop">그림을 놓으면 캐릭터로 만들고, 캐릭터 파일을 놓으면 가져옵니다</div>}
     </div>
   );
 }

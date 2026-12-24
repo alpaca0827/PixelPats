@@ -18,7 +18,7 @@ description: PixelPot 캐릭터 데이터에 동작(Action), 행동 설정, 필�
 ## 동작 추가
 
 1. `model.rs`의 `Action`과 `fallback()`
-2. `src/lib/types.ts`의 `Action`과 `ACTIONS` (편집기 목록과 저장 순서)
+2. `src/lib/types.ts`의 `Action`과 `ACTIONS` (편집기 목록과 저장 순서), `src/lib/animation.ts`의 `FALLBACK`, `src/lib/motions.ts`와 `src/features/create/parts.ts`의 자동 프레임
 3. `engine/sim.rs`: 언제 시작하고 끝나는지. `begin`, `decide`, `step`을 고치고 단위 테스트를 추가한다.
 4. 필요하면 `engine/window.rs`의 `MENU_ACTIONS`, `shimeji.rs`의 `NAMES`와 `DEFAULTS`, `builtin.rs`의 그림
 

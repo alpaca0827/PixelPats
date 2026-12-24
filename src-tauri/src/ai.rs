@@ -23,22 +23,26 @@ const TEST_BASE_VAR: &str = "PIXELPOT_AI_BASE";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Provider {
+    /// 사용자가 설치한 CLI. 키 대신 등록 여부로 구분한다.
+    Codex,
     Cloudflare,
     Pollinations,
 }
 
-/// 시도하는 순서
+/// API 키를 쓰는 서비스를 시도하는 순서. 등록한 Codex가 있으면 그보다 먼저 쓴다.
 const ORDER: [Provider; 2] = [Provider::Cloudflare, Provider::Pollinations];
 
 impl Provider {
     fn key_name(self) -> &'static str {
         match self {
+            Provider::Codex => "codex",
             Provider::Cloudflare => "cloudflare",
             Provider::Pollinations => "pollinations",
         }
     }
     fn label(self) -> &'static str {
         match self {
+            Provider::Codex => "Codex",
             Provider::Cloudflare => "Cloudflare",
             Provider::Pollinations => "Pollinations",
         }
@@ -65,14 +69,30 @@ pub struct Generated {
 }
 
 /// 키가 등록된 서비스를 시도하는 순서대로 돌려준다.
-pub fn configured() -> Vec<Provider> {
-    ORDER
+pub fn configured(codex: bool) -> Vec<Provider> {
+    ready(codex).into_iter().map(|(p, _)| p).collect()
+}
+
+fn ready(codex: bool) -> Vec<(Provider, Key)> {
+    let no_key = Key {
+        account: String::new(),
+        secret: String::new(),
+    };
+    codex
+        .then_some((Provider::Codex, no_key))
         .into_iter()
-        .filter(|p| keys::read(p.key_name()).is_some())
+        .chain(
+            ORDER
+                .into_iter()
+                .filter_map(|p| keys::read(p.key_name()).map(|k| (p, k))),
+        )
         .collect()
 }
 
 pub fn set_key(provider: Provider, account: &str, secret: &str) -> Result<()> {
+    if !ORDER.contains(&provider) {
+        return Err(Error::invalid("API 키를 쓰지 않는 서비스입니다."));
+    }
     let (account, secret) = (account.trim(), secret.trim());
     if secret.is_empty() {
         return keys::delete(provider.key_name());
@@ -90,16 +110,13 @@ pub fn set_key(provider: Provider, account: &str, secret: &str) -> Result<()> {
     keys::write(provider.key_name(), account, secret)
 }
 
-pub fn generate(request: Request) -> Result<Generated> {
+pub fn generate(request: Request, codex: bool) -> Result<Generated> {
     let images = check(&request)?;
     let base =
         std::env::var_os(crate::DATA_DIR_VAR).and_then(|_| std::env::var(TEST_BASE_VAR).ok());
-    let ready: Vec<_> = ORDER
-        .into_iter()
-        .filter_map(|p| keys::read(p.key_name()).map(|k| (p, k)))
-        .collect();
-    first_success(ready, |p, key| {
-        call(p, key, &request, &images, base.as_deref())
+    first_success(ready(codex), |p, key| match p {
+        Provider::Codex => crate::codex::draw(&request.prompt, &images).map(|b| STANDARD.encode(b)),
+        _ => call(p, key, &request, &images, base.as_deref()),
     })
 }
 
@@ -109,7 +126,7 @@ fn first_success(
 ) -> Result<Generated> {
     if ready.is_empty() {
         return Err(Error::invalid(
-            "등록된 AI 서비스가 없습니다. 설정에서 API 키를 먼저 넣어 주세요.",
+            "등록된 AI가 없습니다. 설정에서 먼저 등록해 주세요.",
         ));
     }
     let mut skipped = Vec::new();
@@ -205,6 +222,7 @@ fn call(
         ("seed", (request.seed & 0x7fff_ffff).to_string()),
     ];
     let (url, files) = match provider {
+        Provider::Codex => return Err("API로 부를 수 없는 서비스입니다.".into()),
         Provider::Cloudflare => {
             fields.push(("width", OUTPUT_SIDE.to_string()));
             fields.push(("height", OUTPUT_SIDE.to_string()));
@@ -257,6 +275,7 @@ fn call(
         return Err(explain(provider, status, &json));
     }
     let image = match provider {
+        Provider::Codex => None,
         Provider::Cloudflare => json["result"]["image"].as_str().or(json["image"].as_str()),
         Provider::Pollinations => json["data"][0]["b64_json"].as_str(),
     };
@@ -384,7 +403,7 @@ mod tests {
         ];
         let out = first_success(ready, |p, k| match p {
             Provider::Cloudflare => call(p, k, &r, &images, Some(&base)),
-            Provider::Pollinations => Ok("QUJD".into()),
+            _ => Ok("QUJD".into()),
         })
         .unwrap();
         assert_eq!(out.provider, Provider::Pollinations);
@@ -405,6 +424,7 @@ mod tests {
         assert!(check(&request(&vec![png(8); 5])).is_err());
         assert!(check(&request(&[png(511)])).is_ok());
         assert!(set_key(Provider::Cloudflare, "../../evil", "token").is_err());
+        assert!(set_key(Provider::Codex, "", "token").is_err());
         assert!(set_key(Provider::Pollinations, "", "줄\n바꿈").is_err());
     }
 }

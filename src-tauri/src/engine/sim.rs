@@ -62,6 +62,42 @@ impl World {
     fn open_at(&self, x: f64, y: f64) -> bool {
         self.areas.iter().any(|a| a.contains(x, y - 1.0))
     }
+
+    /// 창이 움직인 만큼 그 창의 윗변을 옮긴다. 움직였으면 true.
+    pub fn move_platform(&mut self, id: isize, left: f64, top: f64) -> bool {
+        let mut moved = false;
+        for p in self.platforms.iter_mut().filter(|p| p.id == id) {
+            let dx = left - p.origin;
+            moved |= dx != 0.0 || top != p.top;
+            p.left += dx;
+            p.right += dx;
+            p.origin = left;
+            p.top = top;
+        }
+        moved
+    }
+
+    /// 그림이 화면 밖으로 나간 만큼 되돌릴 거리. 옆에 이어진 모니터로 걸치는 것은 그대로 둔다.
+    pub fn push_inside(&self, r: Rect, x: f64, y: f64) -> (f64, f64) {
+        let a = self.area(x, y);
+        let cx = ((r.left + r.right) / 2.0).clamp(a.left, a.right - 1.0);
+        let cy = ((r.top + r.bottom) / 2.0).clamp(a.top, a.bottom);
+        let open = |x, y| self.areas.iter().any(|a| a.contains(x, y));
+        let (mut dx, mut dy) = (0.0, 0.0);
+        if r.right > a.right && !open(a.right + 1.0, cy) {
+            dx = a.right - r.right;
+        }
+        if r.left + dx < a.left && !open(a.left - 1.0, cy) {
+            dx = a.left - r.left;
+        }
+        if r.bottom > a.bottom && !open(cx, a.bottom + 1.0) {
+            dy = a.bottom - r.bottom;
+        }
+        if r.top + dy < a.top && !open(cx, a.top - 1.0) {
+            dy = a.top - r.top;
+        }
+        (dx, dy)
+    }
 }
 
 /// 위에서 아래 순서(z-order)로 놓인 창들의 윗변에서 보이는 구간을 구한다.
@@ -344,6 +380,28 @@ impl Body {
         }
     }
 
+    /// 화면 안에 머물 수 있는 x의 범위. 모니터가 이어진 쪽은 막지 않는다.
+    fn side_limits(&self, world: &World) -> (f64, f64) {
+        let a = world.area(self.x, self.y);
+        let lo = if world.open_at(a.left - 1.0, self.y) {
+            f64::NEG_INFINITY
+        } else {
+            a.left + self.half_width
+        };
+        let hi = if world.open_at(a.right + 1.0, self.y) {
+            f64::INFINITY
+        } else {
+            a.right - self.half_width
+        };
+        (lo, hi.max(lo))
+    }
+
+    /// 윗변에 섰을 때 머리가 화면 위로 잘리지 않는지
+    fn has_room(&self, world: &World, top: f64) -> bool {
+        let a = world.area(self.x, top);
+        top - self.half_height * 2.0 >= a.top || world.open_at(self.x, a.top)
+    }
+
     /// 딛고 있는 면에 맞춰 위치를 옮긴다. 면이 사라졌으면 떨어지고 false를 돌려준다.
     fn keep_support(&mut self, world: &World) -> bool {
         match self.support {
@@ -363,20 +421,23 @@ impl Body {
                     return false;
                 };
                 self.x += any.origin - origin;
+                // 창이 화면 밖으로 나가도 캐릭터는 창 위를 미끄러지며 화면 안에 남는다.
+                let (lo, hi) = self.side_limits(world);
+                self.x = self.x.clamp(lo, hi);
                 let x = self.x;
                 match world
                     .platforms
                     .iter()
                     .find(|p| p.id == id && x >= p.left && x <= p.right)
                 {
-                    Some(p) => {
+                    Some(p) if self.has_room(world, p.top) => {
                         self.y = p.top;
                         self.support = Support::Window {
                             id,
                             origin: p.origin,
                         };
                     }
-                    None => {
+                    _ => {
                         self.fall();
                         return false;
                     }
@@ -453,6 +514,11 @@ impl Body {
         self.x += sign(self.facing) * speed * dt;
 
         if let Support::Window { id, .. } = self.support {
+            let (lo, hi) = self.side_limits(world);
+            if self.x < lo || self.x > hi {
+                self.x = self.x.clamp(lo, hi);
+                self.facing = flip(self.facing);
+            }
             let x = self.x;
             if !world
                 .platforms
@@ -547,12 +613,18 @@ impl Body {
             self.vx = -self.vx.abs() * 0.4;
         }
 
+        // 위로 던져도 머리가 화면 위로 나가지 않고 바로 떨어진다.
+        if self.vy < 0.0 && !self.has_room(world, self.y) {
+            self.y = old_y.min(world.area(self.x, old_y).top + self.half_height * 2.0);
+            self.vy = 0.0;
+        }
+
         let area = world.area(self.x, old_y);
         let mut landing = (self.y >= area.bottom).then_some((area.bottom, Support::Floor));
         for p in &world.platforms {
             let hit =
                 self.x >= p.left && self.x <= p.right && old_y <= p.top + 1.0 && self.y >= p.top;
-            if hit && landing.is_none_or(|(y, _)| p.top < y) {
+            if hit && self.has_room(world, p.top) && landing.is_none_or(|(y, _)| p.top < y) {
                 landing = Some((
                     p.top,
                     Support::Window {
@@ -712,6 +784,96 @@ mod tests {
         w.platforms.clear();
         run(&mut b, &c, &w, 2.0);
         assert_eq!(b.y, 800.0);
+    }
+
+    fn ledge(left: f64, top: f64) -> Platform {
+        Platform {
+            id: 1,
+            left,
+            right: left + 400.0,
+            top,
+            origin: left,
+        }
+    }
+
+    #[test]
+    fn follows_window_every_step_and_stays_on_screen() {
+        let (c, mut w) = (sample(), world());
+        w.platforms = vec![ledge(300.0, 400.0)];
+        let mut b = Body::new(500.0, 390.0, false);
+        run(&mut b, &c, &w, 0.5);
+        b.set(Action::Sit, 99.0);
+        let gap = b.x - 300.0;
+        let mut rng = Rng::new(5);
+        for i in 1..=60 {
+            assert!(w.move_platform(1, 300.0 + i as f64 * 3.0, 400.0 - i as f64));
+            b.step(&c, &w, &mut rng, DT);
+            assert_eq!((b.x, b.y), (300.0 + i as f64 * 3.0 + gap, 400.0 - i as f64));
+        }
+        assert!(!w.move_platform(1, 480.0, 340.0));
+
+        // 창이 오른쪽으로 나가면 화면 끝에 남고, 창을 놓치면 떨어진다.
+        w.move_platform(1, 900.0, 340.0);
+        b.step(&c, &w, &mut rng, DT);
+        assert_eq!((b.x, b.y), (1000.0 - b.half_width, 340.0));
+        w.move_platform(1, 990.0, 340.0);
+        run(&mut b, &c, &w, 2.0);
+        assert_eq!(b.y, 800.0);
+        assert!(b.x <= 1000.0 - b.half_width);
+    }
+
+    #[test]
+    fn walks_and_flies_off_nowhere() {
+        let (c, mut w) = (sample(), world());
+        // 화면 밖까지 걸친 창 위를 오래 걸어도 나가지 않는다.
+        w.platforms = vec![Platform {
+            right: 1500.0,
+            ..ledge(-500.0, 400.0)
+        }];
+        let mut rng = Rng::new(11);
+        let mut b = Body::new(500.0, 390.0, false);
+        for _ in 0..60 * 60 * 5 {
+            b.step(&c, &w, &mut rng, DT);
+            assert!((16.0..=984.0).contains(&b.x), "{b:?}");
+        }
+        assert_eq!(b.y, 400.0);
+        // 머리가 잘릴 만큼 높은 창에는 서지 못한다.
+        w.move_platform(1, -500.0, 20.0);
+        run(&mut b, &c, &w, 2.0);
+        assert_eq!(b.y, 800.0);
+        // 위로 세게 던져도 화면 안에 머문다.
+        w.platforms.clear();
+        b.grab();
+        b.release(3000.0, -4000.0);
+        for _ in 0..180 {
+            b.step(&c, &w, &mut rng, DT);
+            assert!((32.0..=800.0).contains(&b.y), "{b:?}");
+            assert!((16.0..=1000.0).contains(&b.x), "{b:?}");
+        }
+    }
+
+    #[test]
+    fn pushes_picture_inside_except_toward_next_monitor() {
+        let mut w = world();
+        let r = |left, top| Rect {
+            left,
+            top,
+            right: left + 100.0,
+            bottom: top + 100.0,
+        };
+        assert_eq!(
+            w.push_inside(r(950.0, 750.0), 1000.0, 800.0),
+            (-50.0, -50.0)
+        );
+        assert_eq!(w.push_inside(r(-30.0, -20.0), 0.0, 0.0), (30.0, 20.0));
+        assert_eq!(w.push_inside(r(100.0, 100.0), 150.0, 200.0), (0.0, 0.0));
+        w.areas.push(Rect {
+            left: 1000.0,
+            top: 0.0,
+            right: 2000.0,
+            bottom: 800.0,
+        });
+        assert_eq!(w.push_inside(r(950.0, 100.0), 990.0, 200.0), (0.0, 0.0));
     }
 
     #[test]

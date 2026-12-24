@@ -74,8 +74,8 @@ describe("pixelize", () => {
     const local = animate(base, [], 64, 16).walk!;
     for (const walk of [drawn, local]) {
       expect(walk).toHaveLength(4);
-      expect(walk[0][0].data).not.toEqual(walk[2][0].data);
-      expect(walk[1][0]).toBe(walk[3][0]);
+      expect(walk[0].pixels.data).not.toEqual(walk[2].pixels.data);
+      expect(walk[1].pixels).toBe(walk[3].pixels);
     }
   });
 });

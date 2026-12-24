@@ -1,13 +1,14 @@
 import { ImagePlus, Sparkles, Wand2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Player } from "../../components/Player";
+import { MotionGrid } from "../../components/ShotPlayer";
 import { Slider, useUi } from "../../components/ui";
 import { api } from "../../lib/api";
 import { decodeWithin, fromBase64, toBase64, toPng } from "../../lib/images";
 import { cutout, pickKey } from "../../lib/pixelize";
 import type { Pixels } from "../../lib/pixels";
-import type { Action, AiProvider, Character } from "../../lib/types";
-import { buildCharacter } from "./build";
+import type { AiProvider, Character } from "../../lib/types";
+import type { Motions } from "../../lib/motions";
+import { animate, buildCharacter, startScale } from "./build";
 import { characterPrompt, STEPS, stepPrompt } from "./prompts";
 
 const MAX_PHOTOS = 4;
@@ -16,10 +17,7 @@ const REFERENCE_SIDE = 511;
 const WORK_SIDE = 1024;
 const HEIGHTS = [64, 96, 128, 192, 256, 384, 512];
 const COLORS = [8, 16, 24, 32, 64, 128];
-const NAMES: Record<AiProvider, string> = { cloudflare: "Cloudflare", pollinations: "Pollinations" };
-const PREVIEWS: { action: Action; label: string }[] = [
-  { action: "idle", label: "대기" }, { action: "walk", label: "걷기" }, { action: "react", label: "반응" },
-];
+const NAMES: Record<AiProvider, string> = { codex: "Codex", cloudflare: "Cloudflare", pollinations: "Pollinations" };
 
 interface Picture { id: number; pixels: Pixels; url: string }
 interface Candidate extends Picture { source: string; steps: Pixels[] }
@@ -28,8 +26,8 @@ let nextId = 0;
 const picture = async (pixels: Pixels): Promise<Picture> => ({ id: nextId++, pixels, url: URL.createObjectURL(await toPng(pixels)) });
 const reference = async (p: Pixels) => toBase64(await decodeWithin(await toPng(p), REFERENCE_SIDE));
 
-export function CreatePage({ active, onSettings, onCreated }: {
-  active: boolean; onSettings: () => void; onCreated: (c: Character) => void;
+export function CreatePage({ active, dropped, onSettings, onCreated }: {
+  active: boolean; dropped?: File[]; onSettings: () => void; onCreated: (c: Character) => void;
 }) {
   const ui = useUi();
   const file = useRef<HTMLInputElement>(null);
@@ -43,7 +41,7 @@ export function CreatePage({ active, onSettings, onCreated }: {
   const [colors, setColors] = useState(32);
   const [tolerance, setTolerance] = useState(90);
   const [busy, setBusy] = useState<string>();
-  const [result, setResult] = useState<Character>();
+  const [result, setResult] = useState<Motions>();
   const [problem, setProblem] = useState<string>();
   const [agreed, setAgreed] = useState("");
   /** 취소하면 값을 올려, 늦게 도착한 결과를 버린다. */
@@ -60,24 +58,17 @@ export function CreatePage({ active, onSettings, onCreated }: {
   // 옵션을 바꾸는 동안 계속 계산하지 않도록 잠시 모았다가 만든다.
   useEffect(() => {
     if (!chosen) return;
-    let live = true;
-    const timer = setTimeout(async () => {
+    const timer = setTimeout(() => {
       try {
         const [base, ...steps] = [chosen.pixels, ...chosen.steps].map((p) => cutout(p, tolerance));
-        const c = await buildCharacter(base, steps, { name: "", height, colors });
-        if (!live) return;
-        setResult(c);
+        setResult(animate(base, steps, height, colors));
         setProblem(undefined);
       } catch (e) {
-        if (!live) return;
         setResult(undefined);
         setProblem(e instanceof Error ? e.message : String(e));
       }
     }, 200);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
+    return () => clearTimeout(timer);
   }, [chosen, height, colors, tolerance]);
 
   const addPhotos = async (files: File[]) => {
@@ -90,6 +81,11 @@ export function CreatePage({ active, onSettings, onCreated }: {
       if (added) setPhotos((p) => [...p, added]);
     }
   };
+  const latest = useRef(addPhotos);
+  latest.current = addPhotos;
+  useEffect(() => {
+    if (dropped) void latest.current(dropped);
+  }, [dropped]);
   const removePhoto = (p: Picture) => {
     URL.revokeObjectURL(p.url);
     setPhotos((list) => list.filter((x) => x !== p));
@@ -151,13 +147,12 @@ export function CreatePage({ active, onSettings, onCreated }: {
 
   const finish = async () => {
     if (!result) return;
-    const saved = await ui.attempt(api.saveCharacter({ ...result, name: name.trim() || "새 캐릭터" }));
+    const saved = await ui.attempt(buildCharacter(result, { name, scale: startScale(height) }).then(api.saveCharacter));
     if (saved) onCreated(saved);
   };
 
   return (
     <>
-      <header className="page-head"><h1>AI로 생성하기</h1></header>
       <div className="settings create">
         <section className="panel">
           <h2>1. 캐릭터 사진</h2>
@@ -186,7 +181,7 @@ export function CreatePage({ active, onSettings, onCreated }: {
           </label>
           {services.length === 0 && (
             <div className="row">
-              <p className="muted">AI로 그리려면 무료 서비스의 API 키가 필요합니다.</p>
+              <p className="muted">AI로 그리려면 설정에서 Codex나 무료 서비스를 등록해야 합니다.</p>
               <button onClick={onSettings}>설정 열기</button>
             </div>
           )}
@@ -232,19 +227,7 @@ export function CreatePage({ active, onSettings, onCreated }: {
           <section className="panel">
             <h2>3. 다듬고 저장하기</h2>
             {problem && <p className="muted">{problem}</p>}
-            {result && (
-              <div className="previews">
-                {PREVIEWS.map(({ action, label }) => {
-                  const anim = result.animations.find((a) => a.action === action)!;
-                  return (
-                    <div key={action}>
-                      <div className="stage"><Player frames={anim.frames} looped pixelated /></div>
-                      <small>{label}</small>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            {result && <MotionGrid motions={result} />}
             <div className="row">
               <span>
                 걷는 자세

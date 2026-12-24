@@ -10,7 +10,7 @@ use super::{Command, Event, EventHandler};
 use crate::error::Result;
 use crate::model::{Action, Character, Facing, Instance, Settings};
 use crate::store::Images;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
@@ -22,6 +22,7 @@ use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::Shell::*;
@@ -33,6 +34,8 @@ const WM_WAKE: u32 = WM_APP + 1;
 const TIMER_ID: usize = 1;
 const FAST_MS: u32 = 15;
 const SLOW_MS: u32 = 50;
+/// 창이 멈춘 뒤에도 이만큼은 빠르게 갱신해, 천천히 끌 때 끊기지 않게 한다.
+const RIDE_SECONDS: f64 = 0.5;
 const DRAG_THRESHOLD: f64 = 4.0;
 
 enum Input {
@@ -44,6 +47,8 @@ enum Input {
 
 thread_local! {
     static INPUT: RefCell<Vec<Input>> = const { RefCell::new(Vec::new()) };
+    /// 사용자가 어떤 창이든 끌거나 크기를 바꾸는 중
+    static MOVING: Cell<bool> = const { Cell::new(false) };
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
@@ -148,6 +153,8 @@ struct State {
     rng: Rng,
     last_tick: Instant,
     next_scan: f64,
+    /// 올라탄 창이 움직인 뒤 빠르게 갱신할 남은 시간
+    riding: f64,
     next_env: f64,
     hidden: bool,
     timer_ms: u32,
@@ -213,16 +220,30 @@ pub fn run(
                 rng: Rng::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
                 last_tick: Instant::now(),
                 next_scan: 0.0,
+                riding: 0.0,
                 next_env: 0.0,
                 hidden: false,
                 timer_ms: 0,
             })
         });
+        // 이 스레드의 메시지 루프에서 불리므로 다른 프로그램에 코드를 넣지 않는다.
+        let hook = SetWinEventHook(
+            EVENT_SYSTEM_MOVESIZESTART,
+            EVENT_SYSTEM_MOVESIZEEND,
+            null_mut(),
+            Some(on_move_size),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
         let _ = ready.send(Ok(control as isize));
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        if !hook.is_null() {
+            UnhookWinEvent(hook);
         }
         STATE.with_borrow_mut(|s| {
             if let Some(mut s) = s.take() {
@@ -231,6 +252,20 @@ pub fn run(
             }
         });
     }
+}
+
+unsafe extern "system" fn on_move_size(
+    _: HWINEVENTHOOK,
+    event: u32,
+    _: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    MOVING.set(event == EVENT_SYSTEM_MOVESIZESTART);
+    // 캐릭터가 쉬는 중이라 타이머가 느려도 바로 따라가기 시작한다.
+    tick();
 }
 
 type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
@@ -565,6 +600,8 @@ impl State {
                 Vec::new()
             };
         }
+        self.riding -= dt;
+        self.track_windows();
         self.world.cursor = cursor();
         let c = self.world.cursor;
         for p in &mut self.pets {
@@ -602,13 +639,41 @@ impl State {
             }
         }
         for p in &mut self.pets {
-            p.render(self.dc);
+            p.render(self.dc, &self.world);
         }
         let busy = self
             .pets
             .iter()
-            .any(|p| p.body.moving() || p.drag.is_some());
+            .any(|p| p.body.moving() || p.drag.is_some())
+            || self.riding > 0.0
+            || MOVING.get();
         self.set_timer(if busy { FAST_MS } else { SLOW_MS });
+    }
+
+    /// 전체 창 목록은 가끔만 훑고, 캐릭터가 올라탄 창은 매번 위치를 읽어 매끄럽게 따라간다.
+    fn track_windows(&mut self) {
+        let mut ids: Vec<isize> = self
+            .pets
+            .iter()
+            .filter_map(|p| match p.body.support {
+                sim::Support::Window { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            let hwnd = id as HWND;
+            let gone = unsafe { IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 };
+            match frame_bounds(hwnd).filter(|_| !gone) {
+                Some(r) => {
+                    if self.world.move_platform(id, r.left, r.top) {
+                        self.riding = RIDE_SECONDS;
+                    }
+                }
+                None => self.world.platforms.retain(|p| p.id != id),
+            }
+        }
     }
 
     fn set_timer(&mut self, ms: u32) {
@@ -637,7 +702,7 @@ impl State {
 }
 
 impl Pet {
-    fn render(&mut self, dc: HDC) {
+    fn render(&mut self, dc: HDC, world: &World) {
         let Some(sprite) = self.loaded.sprite(&self.body) else {
             return;
         };
@@ -646,8 +711,21 @@ impl Pet {
             self.body.half_height = sprite.height as f64 / 2.0;
             self.body.center_dy = self.body.half_height - sprite.anchor_y;
         }
-        let x = (self.body.x - sprite.anchor_x).round() as i32;
-        let y = (self.body.y - sprite.anchor_y).round() as i32;
+        let (left, top) = (self.body.x - sprite.anchor_x, self.body.y - sprite.anchor_y);
+        let picture = Rect {
+            left,
+            top,
+            right: left + sprite.width as f64,
+            bottom: top + sprite.height as f64,
+        };
+        let (dx, dy) = world.push_inside(picture, self.body.x, self.body.y);
+        if self.body.action == Action::Drag {
+            // 화면 끝에서 놓았을 때 보이던 자리에서 떨어지게 한다.
+            self.body.x += dx;
+            self.body.y += dy;
+        }
+        let x = (left + dx).round() as i32;
+        let y = (top + dy).round() as i32;
         let same_image = matches!(&self.shown, Some((s, ..)) if Rc::ptr_eq(s, &sprite));
         if same_image && matches!(self.shown, Some((_, sx, sy)) if (sx, sy) == (x, y)) {
             return;
@@ -850,6 +928,20 @@ fn fullscreen_active() -> bool {
     )
 }
 
+/// 그림자를 뺀, 눈에 보이는 창의 테두리
+fn frame_bounds(hwnd: HWND) -> Option<Rect> {
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            &mut r as *mut _ as _,
+            size_of::<RECT>() as u32,
+        )
+    } == 0;
+    ok.then(|| to_rect(&r))
+}
+
 /// 캐릭터가 올라설 수 있는 창 윗변을 모은다.
 fn window_tops(world: &World) -> Vec<sim::Platform> {
     unsafe extern "system" fn each(hwnd: HWND, out: LPARAM) -> BOOL {
@@ -866,16 +958,8 @@ fn window_tops(world: &World) -> Vec<sim::Platform> {
         if cloaked != 0 {
             return 1;
         }
-        let mut r: RECT = std::mem::zeroed();
-        let size = size_of::<RECT>() as u32;
-        if DwmGetWindowAttribute(
-            hwnd,
-            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
-            &mut r as *mut _ as _,
-            size,
-        ) == 0
-        {
-            out.push((hwnd as isize, to_rect(&r)));
+        if let Some(r) = frame_bounds(hwnd) {
+            out.push((hwnd as isize, r));
         }
         1
     }

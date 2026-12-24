@@ -252,6 +252,7 @@ pub struct Settings {
     pub hide_on_fullscreen: bool,
     pub global_scale: f64,
     pub max_pets: u32,
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -264,6 +265,7 @@ impl Default for Settings {
             hide_on_fullscreen: true,
             global_scale: 1.0,
             max_pets: 20,
+            check_updates: true,
         }
     }
 }

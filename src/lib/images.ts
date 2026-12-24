@@ -42,8 +42,28 @@ export async function decode(blob: Blob): Promise<Pixels> {
   return { width: data.length / 4 / ctx.canvas.height, height: ctx.canvas.height, data };
 }
 
+/** 최근에 쓴 픽셀. 프레임을 넘기거나 실행 취소할 때 다시 읽느라 깜박이지 않게 한다. */
+const recent = new Map<string, Pixels>();
+const RECENT_BYTES = 96 << 20;
+
+function remember(hash: string, p: Pixels) {
+  recent.delete(hash);
+  recent.set(hash, p);
+  let total = 0;
+  for (const v of recent.values()) total += v.data.length;
+  for (const [key, v] of recent) {
+    if (total <= RECENT_BYTES || key === hash) break;
+    total -= v.data.length;
+    recent.delete(key);
+  }
+}
+
+export const peekPixels = (hash: string | undefined) => (hash ? recent.get(hash) : undefined);
+
 export async function loadPixels(hash: string): Promise<Pixels> {
-  return decode(new Blob([await api.getImage(hash)], { type: "image/png" }));
+  const p = recent.get(hash) ?? (await decode(new Blob([await api.getImage(hash)], { type: "image/png" })));
+  remember(hash, p);
+  return p;
 }
 
 /** 긴 변이 `side`를 넘지 않게 줄인다. 새로 그리므로 사진에 든 위치 정보 같은 메타데이터도 사라진다. */
@@ -74,5 +94,13 @@ export async function toBase64(p: Pixels): Promise<string> {
 export const fromBase64 = (text: string) => new Blob([Uint8Array.from(atob(text), (c) => c.charCodeAt(0))]);
 
 export async function storePixels(p: Pixels) {
-  return api.putImage(new Uint8Array(await (await toPng(p)).arrayBuffer()));
+  const info = await api.putImage(new Uint8Array(await (await toPng(p)).arrayBuffer()));
+  remember(info.hash, p);
+  return info;
 }
+
+export const isImagePath = (path: string) => /\.(png|jpe?g|webp|gif|bmp)$/i.test(path);
+
+/** 창에 끌어다 놓은 이미지 파일들을 읽는다. */
+export const readDropped = (paths: string[]) =>
+  Promise.all(paths.map(async (p) => new File([await api.readImageFile(p)], p.split(/[\\/]/).pop()!)));

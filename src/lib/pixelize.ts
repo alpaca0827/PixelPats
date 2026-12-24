@@ -239,7 +239,7 @@ export function squash(p: Pixels, rows: number): Pixels {
 export function lean(p: Pixels, amount: number): Pixels {
   const out = blank(p.width, p.height);
   for (let y = 0; y < p.height; y++) {
-    const dx = Math.round(amount * (1 - y / (p.height - 1)));
+    const dx = Math.round(amount * (1 - y / Math.max(1, p.height - 1)));
     for (let x = Math.max(0, dx); x < Math.min(p.width, p.width + dx); x++) {
       const i = (y * p.width + x - dx) * 4;
       out.data.set(p.data.subarray(i, i + 4), (y * p.width + x) * 4);

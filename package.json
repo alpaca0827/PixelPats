@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "icon": "cd src-tauri && cargo test --lib export_icon -- --ignored && cd ..  && tauri icon src-tauri/icons/source.png",
+    "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1",
     "tauri": "tauri"
   },
   "dependencies": {

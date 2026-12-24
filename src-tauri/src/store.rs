@@ -264,6 +264,15 @@ impl Store {
         Ok(s)
     }
 
+    /// 사용자가 Codex CLI를 등록했는지
+    pub fn codex(&self) -> Result<bool> {
+        Ok(self.value("codex")?.is_some_and(|v| v == "1"))
+    }
+
+    pub fn set_codex(&self, on: bool) -> Result<()> {
+        self.set_value("codex", if on { "1" } else { "0" })
+    }
+
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
         self.set_value("app", &serde_json::to_string(s)?)
     }

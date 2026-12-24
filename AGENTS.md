@@ -17,6 +17,7 @@ npm run build; npm test                             # 프런트엔드 타입 검
 cargo test --manifest-path src-tauri/Cargo.toml     # Rust 테스트
 npm run tauri build                                 # 설치 파일
 powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1   # 빌드한 앱 자동 점검
+scripts\release.ps1 -Version 0.2.0 -Notes "바뀐 점"         # 서명한 릴리즈 파일 만들기
 ```
 
 필요한 도구: Node.js LTS, Rust stable(MSVC), Visual Studio C++ 빌드 도구와 Windows SDK, WebView2.

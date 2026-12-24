@@ -59,6 +59,7 @@ export interface Settings {
   hideOnFullscreen: boolean;
   globalScale: number;
   maxPets: number;
+  checkUpdates: boolean;
 }
 
 export interface Instance {
@@ -68,7 +69,7 @@ export interface Instance {
   y: number;
 }
 
-export type AiProvider = "cloudflare" | "pollinations";
+export type AiProvider = "codex" | "cloudflare" | "pollinations";
 
 /** Rust의 src-tauri/src/ai.rs와 같은 형태 */
 export interface AiRequest {
@@ -127,4 +128,18 @@ export function newCharacter(): Character {
     createdAt: 0,
     updatedAt: 0,
   };
+}
+
+/** apiKey는 구독이 아니라 API 키로 로그인해 쓴 만큼 요금이 붙는 상태다. */
+export type CodexState = "missing" | "signedOut" | "signedIn" | "apiKey";
+
+export interface UpdateInfo {
+  version: string;
+  notes: string;
+}
+
+export interface UpdateState {
+  version: string;
+  configured: boolean;
+  found?: UpdateInfo;
 }

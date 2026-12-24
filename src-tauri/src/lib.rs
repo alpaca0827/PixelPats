@@ -3,6 +3,7 @@
 
 mod ai;
 mod builtin;
+mod codex;
 mod commands;
 mod engine;
 mod error;
@@ -11,6 +12,7 @@ mod model;
 mod package;
 mod shimeji;
 mod store;
+mod update;
 
 use engine::{Command, Engine, Event};
 use std::path::{Path, PathBuf};
@@ -128,12 +130,13 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let open = MenuItem::with_id(app, "open", "PixelPot 열기", true, None::<&str>)?;
     let clear = MenuItem::with_id(app, "clear", "캐릭터 모두 보내기", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &clear, &quit])?;
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("PixelPot")
-        .menu(&Menu::with_items(app, &[&open, &clear, &quit])?)
+        .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id().as_ref() {
-            "open" => open_manager(app),
+            "open" | "update" => open_manager(app),
             "clear" => app.state::<Engine>().send(Command::DismissAll),
             "quit" => app.exit(0),
             _ => {}
@@ -152,6 +155,8 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
+    app.manage(update::Found::default());
+    update::watch(app, menu);
 
     let args: Vec<String> = std::env::args().collect();
     import_args(app, &args);
@@ -174,6 +179,7 @@ pub fn run() {
     }
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .arg(HIDDEN_ARG)
@@ -187,6 +193,7 @@ pub fn run() {
             commands::delete_character,
             commands::put_image,
             commands::get_image,
+            commands::read_image_file,
             commands::import_path,
             commands::export_character,
             commands::spawn,
@@ -198,6 +205,12 @@ pub fn run() {
             commands::ai_services,
             commands::set_ai_key,
             commands::generate_image,
+            commands::codex_state,
+            commands::set_codex,
+            commands::codex_login,
+            commands::update_state,
+            commands::check_update,
+            commands::install_update,
         ])
         .build(tauri::generate_context!())
         .expect("PixelPot을 시작하지 못했습니다")
@@ -206,14 +219,7 @@ pub fn run() {
             RunEvent::ExitRequested {
                 code: None, api, ..
             } => api.prevent_exit(),
-            RunEvent::Exit => {
-                if let Some(engine) = app.try_state::<Engine>() {
-                    if let Some(list) = engine.snapshot() {
-                        let _ = app.state::<Store>().save_instances(&list);
-                    }
-                    engine.send(Command::Shutdown);
-                }
-            }
+            RunEvent::Exit => update::save_session(app),
             _ => {}
         });
 }
