@@ -405,6 +405,7 @@ pub fn create(store: &Store) -> Result<Character> {
         scale: 1.0,
         pixelated: true,
         facing: Facing::Right,
+        transform: String::new(),
         behavior: Behavior {
             speed: 80.0,
             // 떨어지지 않고 천천히 내려앉는다.

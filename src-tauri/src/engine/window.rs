@@ -6,7 +6,7 @@
 
 use super::sim::{self, Body, Rect, Rng, World};
 use super::sprite::Sprite;
-use super::{Command, Event, EventHandler};
+use super::{Asset, Command, Event, EventHandler};
 use crate::error::Result;
 use crate::model::{Action, Character, Facing, Instance, Settings};
 use crate::store::Images;
@@ -131,6 +131,8 @@ struct Pet {
     id: String,
     hwnd: HWND,
     loaded: Rc<Loaded>,
+    /// 변신하기 전 캐릭터의 id
+    before: Option<String>,
     body: Body,
     drag: Option<Drag>,
     shown: Option<(Rc<Sprite>, i32, i32)>,
@@ -388,16 +390,20 @@ impl State {
                 asset,
                 position,
             } => {
-                let id = &asset.character.id;
-                let loaded = match self.pets.iter().find(|p| &p.loaded.character.id == id) {
-                    Some(p) => p.loaded.clone(),
-                    None => Rc::new(Loaded::new(
-                        asset.character,
-                        asset.images,
-                        self.base_scale(),
-                    )),
-                };
+                let loaded = self.share(asset);
                 self.spawn(instance_id, loaded, position)
+            }
+            Command::Transform { instance_id, asset } => {
+                let loaded = self.share(asset);
+                // 데이터를 읽는 동안 캐릭터가 사라졌을 수 있다.
+                let Some(p) = self.pets.iter_mut().find(|p| p.id == instance_id) else {
+                    return false;
+                };
+                let old = std::mem::replace(&mut p.loaded, loaded);
+                p.before = Some(old.character.id.clone());
+                p.body.anim_ms = 0.0;
+                p.body.react();
+                true
             }
             Command::Reload(asset) => {
                 let loaded = Rc::new(Loaded::new(
@@ -452,6 +458,19 @@ impl State {
                 false
             }
             Command::Shutdown => false,
+        }
+    }
+
+    /// 같은 캐릭터가 이미 나와 있으면 그 데이터를 함께 쓴다.
+    fn share(&self, asset: Asset) -> Rc<Loaded> {
+        let id = &asset.character.id;
+        match self.pets.iter().find(|p| &p.loaded.character.id == id) {
+            Some(p) => p.loaded.clone(),
+            None => Rc::new(Loaded::new(
+                asset.character,
+                asset.images,
+                self.base_scale(),
+            )),
         }
     }
 
@@ -530,6 +549,7 @@ impl State {
             id,
             hwnd,
             loaded,
+            before: None,
             body,
             drag: None,
             shown: None,
@@ -783,6 +803,7 @@ const MENU_CLONE: usize = 102;
 const MENU_MANAGER: usize = 103;
 const MENU_DISMISS: usize = 104;
 const MENU_DISMISS_ALL: usize = 105;
+const MENU_TRANSFORM: usize = 106;
 
 fn show_menu(hwnd: isize) {
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
@@ -802,9 +823,11 @@ fn show_menu(hwnd: isize) {
             p.body.paused,
             p.body.follow,
             actions,
+            p.id.clone(),
+            next_form(&c.transform, p.before.as_deref()),
         ))
     });
-    let Some((control, name, paused, follow, actions)) = info else {
+    let Some((control, name, paused, follow, actions, pet, form)) = info else {
         return;
     };
     let choice = unsafe {
@@ -820,6 +843,9 @@ fn show_menu(hwnd: isize) {
         line();
         for (id, label) in actions {
             add(0, id, label);
+        }
+        if let Some((_, label)) = &form {
+            add(0, MENU_TRANSFORM, label);
         }
         line();
         add(check(paused), MENU_PAUSE, "움직임 멈추기");
@@ -884,8 +910,38 @@ fn show_menu(hwnd: isize) {
     if let Some(list) = changed {
         emit(Event::Changed(list));
     }
-    if choice == MENU_MANAGER {
-        emit(Event::OpenManager);
+    match (choice, form) {
+        (MENU_MANAGER, _) => emit(Event::OpenManager),
+        (MENU_TRANSFORM, Some((character_id, _))) => emit(Event::Transform {
+            instance_id: pet,
+            character_id,
+        }),
+        _ => {}
+    }
+}
+
+/// 메뉴에 보일 변신 대상과 이름. 상대 쪽에 연결이 없어도 원래 모습으로 돌아갈 수 있다.
+fn next_form(link: &str, before: Option<&str>) -> Option<(String, &'static str)> {
+    match (link, before) {
+        ("", None) => None,
+        ("", Some(id)) => Some((id.into(), "원래 모습으로")),
+        (id, Some(b)) if id == b => Some((id.into(), "원래 모습으로")),
+        (id, _) => Some((id.into(), "변신")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_form;
+
+    #[test]
+    fn transform_menu_offers_a_way_back() {
+        let label = |link, before| next_form(link, before).map(|(id, l)| (id, l));
+        assert_eq!(label("", None), None);
+        assert_eq!(label("b", None), Some(("b".into(), "변신")));
+        assert_eq!(label("", Some("a")), Some(("a".into(), "원래 모습으로")));
+        assert_eq!(label("a", Some("a")), Some(("a".into(), "원래 모습으로")));
+        assert_eq!(label("c", Some("a")), Some(("c".into(), "변신")));
     }
 }
 

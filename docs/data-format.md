@@ -48,6 +48,8 @@ images/<sha256>.png
 ```
 
 - `action`: `idle` `walk` `run` `sit` `sleep` `climb` `ceiling` `fall` `land` `drag` `react`
+- `transform`: 우클릭 메뉴의 "변신"으로 바뀔 캐릭터. DB에서는 상대의 id, 패키지에서는 파일 안의 순서(`character`가 0, `forms`가 1부터)다. 비어 있으면 변신하지 않는다.
+- `forms`: 변신으로 이어진 다른 모습들. `character`와 합쳐 8개까지. 이전 버전은 이 필드를 무시하고 `character`만 가져온다.
 - 빠진 선택 필드는 기본값으로 채운다. 가져오면 항상 새 id를 발급한다.
 - `formatVersion`이 더 크면 거부한다. 이전 버전이 읽을 수 없는 변경을 할 때만 올린다.
 - 제한: 이미지 2048×2048px·24MB, 이미지 합계 512MB, 프레임 1000개. ZIP을 디스크에 풀지 않는다.

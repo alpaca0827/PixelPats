@@ -25,6 +25,11 @@ pub enum Command {
     },
     /// 실행 중인 캐릭터의 데이터를 새로 저장한 내용으로 바꾼다.
     Reload(Asset),
+    /// 자리와 방향을 그대로 두고 다른 캐릭터로 바꾼다.
+    Transform {
+        instance_id: String,
+        asset: Asset,
+    },
     Dismiss(String),
     DismissCharacter(String),
     DismissAll,
@@ -36,6 +41,11 @@ pub enum Command {
 pub enum Event {
     /// 실행 중인 캐릭터 목록이 바뀌었다.
     Changed(Vec<Instance>),
+    /// 메뉴에서 변신을 골랐다. 받는 쪽이 `Command::Transform`으로 데이터를 보내 준다.
+    Transform {
+        instance_id: String,
+        character_id: String,
+    },
     OpenManager,
 }
 

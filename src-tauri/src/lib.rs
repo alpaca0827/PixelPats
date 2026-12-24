@@ -110,6 +110,17 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let _ = handle.emit("instances-changed", list);
             }
+            Event::Transform {
+                instance_id,
+                character_id,
+            } => match commands::asset(&handle.state::<Store>(), &character_id) {
+                // 그림이 없는 캐릭터로 바꾸면 화면에서 사라져 버린다.
+                Ok(asset) if !asset.images.is_empty() => handle
+                    .state::<Engine>()
+                    .send(Command::Transform { instance_id, asset }),
+                Ok(_) => {}
+                Err(e) => eprintln!("변신하지 못했습니다: {e}"),
+            },
             Event::OpenManager => open_manager(&handle),
         }),
     )?;

@@ -138,6 +138,9 @@ pub struct Character {
     pub facing: Facing,
     #[serde(default)]
     pub behavior: Behavior,
+    /// 우클릭 메뉴의 "변신"으로 바뀔 캐릭터의 id. 비어 있으면 변신하지 않는다.
+    #[serde(default)]
+    pub transform: String,
     pub animations: Vec<Animation>,
     #[serde(default)]
     pub created_at: i64,
@@ -216,6 +219,9 @@ impl Character {
                     "같은 동작의 애니메이션이 두 개 이상 있습니다.",
                 ));
             }
+        }
+        if self.transform == self.id || self.transform.len() > 64 {
+            self.transform.clear();
         }
         clamp(&mut self.scale, 0.1, 10.0, 1.0);
         let side = MAX_IMAGE_SIDE as f64;

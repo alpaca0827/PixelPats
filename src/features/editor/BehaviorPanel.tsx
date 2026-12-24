@@ -1,6 +1,8 @@
+import { useEffect, useState } from "react";
 import { NumberField, Slider, Toggle } from "../../components/ui";
 import { Player } from "../../components/Player";
 import { preview } from "../../lib/animation";
+import { api } from "../../lib/api";
 import type { Behavior, Character, Weights } from "../../lib/types";
 
 const WEIGHTS: [keyof Weights, string][] = [
@@ -25,6 +27,10 @@ export function BehaviorPanel({ character: c, height, pro, onChange }: {
   onChange: (patch: Partial<Character>) => void;
 }) {
   const b = c.behavior;
+  const [others, setOthers] = useState<Character[]>([]);
+  useEffect(() => {
+    api.listCharacters().then(setOthers, () => setOthers([]));
+  }, []);
   const set = (patch: Partial<Behavior>) => onChange({ behavior: { ...b, ...patch } });
   const has = (a: string) => a === "idle" || c.animations.some((x) => x.action === a && x.frames.length > 0);
   const anim = preview(c);
@@ -75,6 +81,16 @@ export function BehaviorPanel({ character: c, height, pro, onChange }: {
         <Toggle label="클릭에 반응" value={b.reactToClick} onChange={(reactToClick) => set({ reactToClick })} />
         <Toggle label="다른 캐릭터와 인사" value={b.reactToOthers} onChange={(reactToOthers) => set({ reactToOthers })} />
         <Toggle label="처음부터 커서 따라오기" hint="공중에서도 커서를 향해 날아옵니다. 우클릭 메뉴에서도 켜고 끌 수 있습니다." value={b.followCursor} onChange={(followCursor) => set({ followCursor })} />
+      </section>
+      <section className="panel">
+        <h2>변신</h2>
+        <div className="option">
+          <span>변신할 모습<small>우클릭 메뉴의 "변신"을 고르면 그 자리에서 이 캐릭터로 바뀝니다. 파일로 내보낼 때도 함께 담깁니다.</small></span>
+          <select aria-label="변신할 모습" value={others.some((o) => o.id === c.transform) ? c.transform : ""} onChange={(e) => onChange({ transform: e.target.value })}>
+            <option value="">없음</option>
+            {others.filter((o) => o.id !== c.id).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        </div>
       </section>
       {pro && (
         <>

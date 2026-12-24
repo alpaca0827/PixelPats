@@ -46,6 +46,8 @@ export interface Character {
   pixelated: boolean;
   facing: "left" | "right";
   behavior: Behavior;
+  /** 우클릭 메뉴의 "변신"으로 바뀔 캐릭터의 id. 비어 있으면 변신하지 않는다. */
+  transform: string;
   animations: Animation[];
   createdAt: number;
   updatedAt: number;
@@ -124,6 +126,7 @@ export function newCharacter(): Character {
       reactToOthers: true,
       followCursor: false,
     },
+    transform: "",
     animations: [{ action: "idle", looped: true, frames: [] }],
     createdAt: 0,
     updatedAt: 0,

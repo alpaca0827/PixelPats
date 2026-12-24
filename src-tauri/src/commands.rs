@@ -43,6 +43,9 @@ pub fn duplicate_character(store: State<Store>, id: String) -> Result<Character>
 #[tauri::command(async)]
 pub fn delete_character(store: State<Store>, engine: State<Engine>, id: String) -> Result<()> {
     store.delete(&id)?;
+    for other in store.unlink(&id)? {
+        engine.send(Command::Reload(asset(&store, &other)?));
+    }
     engine.send(Command::DismissCharacter(id));
     Ok(())
 }

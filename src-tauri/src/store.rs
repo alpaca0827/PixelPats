@@ -222,6 +222,16 @@ impl Store {
         Ok(())
     }
 
+    /// 이 캐릭터로 변신하던 캐릭터들의 연결을 끊고, 바뀐 캐릭터의 id를 돌려준다.
+    pub fn unlink(&self, id: &str) -> Result<Vec<String>> {
+        let mut changed = Vec::new();
+        for mut c in self.list()?.into_iter().filter(|c| c.transform == id) {
+            c.transform.clear();
+            changed.push(self.save(c)?.id);
+        }
+        Ok(changed)
+    }
+
     pub fn duplicate(&self, id: &str) -> Result<Character> {
         let mut c = self.get(id)?;
         c.id.clear();
@@ -344,6 +354,25 @@ mod tests {
         assert_eq!(s.images_of(&b).unwrap().len(), b.image_hashes().len());
         s.delete(&b.id).unwrap();
         assert!(s.collect_garbage().unwrap() > 0);
+    }
+
+    #[test]
+    fn unlink_clears_only_links_to_the_deleted_form() {
+        let s = Store::memory();
+        let form = builtin::create(&s).unwrap();
+        let mut a = s.duplicate(&form.id).unwrap();
+        a.transform = form.id.clone();
+        let a = s.save(a).unwrap();
+        let mut b = s.duplicate(&form.id).unwrap();
+        b.transform = a.id.clone();
+        let b = s.save(b).unwrap();
+        assert_eq!(s.unlink(&form.id).unwrap(), [a.id.clone()]);
+        assert_eq!(s.get(&a.id).unwrap().transform, "");
+        assert_eq!(s.get(&b.id).unwrap().transform, a.id);
+        // 자기 자신으로는 변신하지 않는다.
+        let mut own = b.clone();
+        own.transform = own.id.clone();
+        assert_eq!(s.save(own).unwrap().transform, "");
     }
 
     #[test]

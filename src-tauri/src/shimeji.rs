@@ -296,6 +296,7 @@ fn build(store: &Store, files: &Files, dir: &str, name: &str) -> Result<Characte
             speed: 50.0,
             ..Behavior::default()
         },
+        transform: String::new(),
         animations,
         created_at: 0,
         updated_at: 0,
