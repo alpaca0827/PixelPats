@@ -136,6 +136,9 @@ canvas.player { object-fit: contain; min-width: 0; }
 .maker-view > .stage .player { max-height: 200px; }
 .maker-view .motion-grid { grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .maker-view .motion-grid .stage { height: 74px; padding: 4px; }
+.maker-interactions { display: grid; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.maker-interactions > span { font-size: 13px; color: var(--muted); }
+.maker-interactions .motion-grid { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
 .part { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 10px; }
 .choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .option > span { display: flex; flex-direction: column; }

@@ -4,7 +4,7 @@ import { guessGrid } from "../features/editor/dialogs";
 import { standIn } from "./animation";
 import { makeMotions, type Shot } from "./motions";
 import { blank, drawShape, flipX, visibleRect } from "./pixels";
-import { ACTIONS, newCharacter } from "./types";
+import { ACTIONS, INTERACTIONS, newCharacter } from "./types";
 
 const stand = drawShape(blank(20, 40), "rect", 0, 0, 19, 39, 1, [200, 90, 60, 255], true);
 /** 기준점에서 본 그림의 범위 */
@@ -38,6 +38,16 @@ describe("makeMotions", () => {
   it("아주 작은 그림도 만든다", () => {
     const dot = drawShape(blank(1, 1), "rect", 0, 0, 0, 0, 1, [1, 1, 1, 255], true);
     expect(Object.keys(makeMotions({ stand: dot }))).toHaveLength(ACTIONS.length);
+  });
+  it("상호작용 동작은 반응과 다른 자기 그림을 만든다", () => {
+    for (const m of [makeMotions({ stand }), lookMotions(PRESETS[0].look)]) {
+      const react = JSON.stringify(m.react.map((s) => [...s.pixels.data]));
+      for (const id of INTERACTIONS) {
+        expect(m[id].length).toBeGreaterThan(0);
+        for (const s of m[id]) expect(visibleRect(s.pixels)).toBeDefined();
+        expect(JSON.stringify(m[id].map((s) => [...s.pixels.data]))).not.toBe(react);
+      }
+    }
   });
 });
 

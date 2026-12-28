@@ -73,9 +73,9 @@ export function CreateHub({ active, dropped, onSettings, onImport, onDone, onDra
         <div className="hub">
           <h2>쉽게 시작하기</h2>
           <ul>
-            {card(<Shapes size={28} />, "부품 골라 꾸미기", "귀, 눈, 무늬, 색을 고르면 끝. 그림을 못 그려도 모든 동작이 완성됩니다.", () => setMode("maker"), "추천")}
-            {card(<Image size={28} />, "그림 한 장으로", "그림이나 사진 한 장을 넣으면 걷고 자고 벽을 오르는 캐릭터가 됩니다.", () => setMode("picture"))}
-            {card(<Sparkles size={28} />, "AI로 그리기", "사진을 보고 AI가 도트 캐릭터와 걷는 자세를 그립니다.", () => setMode("ai"))}
+            {card(<Shapes size={28} />, "부품 골라 꾸미기", "귀, 눈, 무늬, 색을 고르면 끝. 그림을 못 그려도 모든 동작과 우클릭 상호작용이 완성됩니다.", () => setMode("maker"), "추천")}
+            {card(<Image size={28} />, "그림 한 장으로", "그림이나 사진 한 장을 넣으면 걷고 자고, 부끄러워하거나 웃는 등 모든 동작이 있는 캐릭터가 됩니다.", () => setMode("picture"))}
+            {card(<Sparkles size={28} />, "AI로 그리기", "사진을 보고 AI가 도트 캐릭터와 걷는 자세를 그립니다. 나머지 동작과 상호작용도 함께 만들어집니다.", () => setMode("ai"))}
           </ul>
           <h2>직접 만들기</h2>
           <ul>

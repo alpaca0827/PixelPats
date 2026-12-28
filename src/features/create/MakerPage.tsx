@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { MotionGrid, ShotPlayer } from "../../components/ShotPlayer";
 import { Toggle, useUi } from "../../components/ui";
 import { api } from "../../lib/api";
-import type { Character } from "../../lib/types";
+import { INTERACTIONS, type Character } from "../../lib/types";
 import { buildCharacter } from "./build";
 import { COLORS, lookMotions, PART_LABELS, PARTS, PRESETS, randomLook, type Look, type PartKind } from "./parts";
 
@@ -52,6 +52,10 @@ export function MakerPage({ onDone }: { onDone: (c: Character, edit: boolean) =>
         <button disabled={busy} onClick={() => void finish(true)}>편집기에서 더 다듬기</button>
       </aside>
       <section className="panel">
+        <div className="maker-interactions">
+          <span>우클릭 상호작용</span>
+          <MotionGrid motions={motions} only={INTERACTIONS} />
+        </div>
         <div className="part">
           <span>시작 모습</span>
           <div className="choices">

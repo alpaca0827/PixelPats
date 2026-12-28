@@ -21,6 +21,12 @@ pub enum Action {
     Land,
     Drag,
     React,
+    /// 우클릭 메뉴에서 시키는 상호작용 동작. 스스로 고르지는 않는다.
+    Shy,
+    Laugh,
+    Scorn,
+    Curious,
+    Notice,
 }
 
 impl Action {
@@ -32,8 +38,19 @@ impl Action {
             Action::Ceiling => Some(Action::Climb),
             Action::Sleep => Some(Action::Sit),
             Action::Drag => Some(Action::Fall),
+            Action::Shy | Action::Laugh | Action::Scorn | Action::Curious | Action::Notice => {
+                Some(Action::React)
+            }
             _ => Some(Action::Idle),
         }
+    }
+
+    /// 우클릭 메뉴에서 시키는 상호작용 동작인지. 그림이 없어도 메뉴에는 보인다.
+    pub fn is_interaction(self) -> bool {
+        matches!(
+            self,
+            Action::Shy | Action::Laugh | Action::Scorn | Action::Curious | Action::Notice
+        )
     }
 }
 

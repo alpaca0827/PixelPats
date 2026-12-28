@@ -19,6 +19,7 @@ export function preview(c: Character): Animation | undefined {
 /** 그림이 없을 때 대신 쓸 동작. Rust의 Action::fallback과 같은 규칙 */
 const FALLBACK: Partial<Record<Action, Action>> = {
   walk: "idle", run: "walk", climb: "walk", ceiling: "climb", sit: "idle", sleep: "sit", fall: "idle", drag: "fall", land: "idle", react: "idle",
+  shy: "react", laugh: "react", scorn: "react", curious: "react", notice: "react",
 };
 /** 그림이 있을 때만 스스로 하는 동작 */
 const OPTIONAL: Action[] = ["walk", "run", "sit", "sleep", "climb", "ceiling"];

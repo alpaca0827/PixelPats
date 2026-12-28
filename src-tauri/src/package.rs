@@ -13,7 +13,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 const FORMAT: &str = "pixelpot-character";
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 pub const MANIFEST: &str = "manifest.json";
 const MAX_MANIFEST: u64 = 8 << 20;
 pub const MAX_IMAGE: u64 = 24 << 20;
@@ -307,7 +307,7 @@ mod tests {
             r#"{{"format":"{FORMAT}","formatVersion":1,"character":{{"name":"x","animations":[{{"action":"idle","frames":[{frame}]}}]}}}}"#
         );
         let newer =
-            format!(r#"{{"format":"{FORMAT}","formatVersion":2,"character":{{"changed":true}}}}"#);
+            format!(r#"{{"format":"{FORMAT}","formatVersion":3,"character":{{"changed":true}}}}"#);
         for m in [
             "{}",
             "nope",

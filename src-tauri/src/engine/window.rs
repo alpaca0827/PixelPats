@@ -790,12 +790,17 @@ impl Pet {
     }
 }
 
-const MENU_ACTIONS: [(Action, &str); 5] = [
+// 우클릭 메뉴에서 시키는 동작. 달리기는 자동 이동에만 쓰고 여기서는 뺀다.
+const MENU_ACTIONS: [(Action, &str); 9] = [
     (Action::Idle, "가만히 있기"),
     (Action::Walk, "걷기"),
-    (Action::Run, "달리기"),
     (Action::Sit, "앉기"),
     (Action::Sleep, "잠자기"),
+    (Action::Shy, "부끄러워 함"),
+    (Action::Laugh, "웃음"),
+    (Action::Scorn, "한심"),
+    (Action::Curious, "궁금함"),
+    (Action::Notice, "유저를 발견"),
 ];
 const MENU_PAUSE: usize = 100;
 const MENU_FOLLOW: usize = 101;
@@ -814,7 +819,9 @@ fn show_menu(hwnd: isize) {
         let actions: Vec<_> = MENU_ACTIONS
             .iter()
             .enumerate()
-            .filter(|(_, (a, _))| *a == Action::Idle || c.animation(*a).is_some())
+            .filter(|(_, (a, _))| {
+                *a == Action::Idle || a.is_interaction() || c.animation(*a).is_some()
+            })
             .map(|(i, (_, label))| (i + 1, *label))
             .collect();
         Some((

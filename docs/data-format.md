@@ -35,7 +35,7 @@ images/<sha256>.png
 ```json
 {
   "format": "pixelpot-character",
-  "formatVersion": 1,
+  "formatVersion": 2,
   "character": {
     "name": "푸른 나비", "scale": 2, "pixelated": true, "facing": "right",
     "behavior": { "speed": 60, "weights": { "walk": 5 } },
@@ -47,7 +47,8 @@ images/<sha256>.png
 }
 ```
 
-- `action`: `idle` `walk` `run` `sit` `sleep` `climb` `ceiling` `fall` `land` `drag` `react`
+- `action`: `idle` `walk` `run` `sit` `sleep` `climb` `ceiling` `fall` `land` `drag` `react` `shy` `laugh` `scorn` `curious` `notice`
+- `shy`(부끄러워 함) `laugh`(웃음) `scorn`(한심) `curious`(궁금함) `notice`(유저를 발견)은 우클릭 메뉴에서 시키는 상호작용 동작이다. 스스로 고르지 않으며, 그림이 없으면 `react`(반응)를 대신 쓴다. 새 캐릭터를 만들 때 자동으로 만드는 동작(`makeMotions`, `lookMotions`)에도 들어간다. 이 동작이 든 패키지는 `formatVersion`이 2다.
 - `transform`: 우클릭 메뉴의 "변신"으로 바뀔 캐릭터. DB에서는 상대의 id, 패키지에서는 파일 안의 순서(`character`가 0, `forms`가 1부터)다. 비어 있으면 변신하지 않는다.
 - `forms`: 변신으로 이어진 다른 모습들. `character`와 합쳐 8개까지. 이전 버전은 이 필드를 무시하고 `character`만 가져온다.
 - 빠진 선택 필드는 기본값으로 채운다. 가져오면 항상 새 id를 발급한다.

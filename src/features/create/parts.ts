@@ -282,5 +282,11 @@ export function lookMotions(look: Look): Record<Action, Shot[]> {
     land: [shot({ low: 10, shut: true }, 200)],
     drag: [shot({ up: true, step: 1 }, 170), shot({ up: true, dangle: true }, 120), shot({ up: true, step: -1 }, 170), shot({ up: true, dangle: true }, 120)],
     react: [shot({ low: 5 }, 90), shot({ up: true, open: true }, 100, 6), shot({ up: true, open: true, shut: true }, 160, 10), shot({ up: true, open: true }, 100, 6), shot({ low: 4 }, 100)],
+    // 상호작용: 우클릭 메뉴에서 시키면 한 번 재생한다.
+    shy: [shot({ low: 3, shut: true }, 260), shot({ low: 2 }, 240), shot({ low: 3, shut: true }, 260), shot({ low: 2 }, 240)],
+    laugh: [shot({ low: 2, open: true }, 160), shot({}, 110, 2), shot({ low: 2, open: true }, 160), shot({}, 110, 2), shot({ low: 1, shut: true }, 160)],
+    scorn: [shot({ shut: true }, 380), shot({ up: true, shut: true }, 360), shot({ shut: true }, 360), shot({}, 240)],
+    curious: [shot({ low: 2 }, 260), shot({ up: true, open: true }, 240, 1), shot({}, 260), shot({ up: true, open: true }, 240, 1)],
+    notice: [shot({ low: 4, shut: true }, 120), shot({ open: true, up: true }, 160, 6), shot({ open: true, up: true }, 160, 3), shot({}, 160), shot({ low: 1 }, 140)],
   };
 }

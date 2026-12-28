@@ -2,7 +2,8 @@
 
 export type Action =
   | "idle" | "walk" | "run" | "sit" | "sleep" | "climb"
-  | "ceiling" | "fall" | "land" | "drag" | "react";
+  | "ceiling" | "fall" | "land" | "drag" | "react"
+  | "shy" | "laugh" | "scorn" | "curious" | "notice";
 
 export interface Frame {
   image: string;
@@ -93,6 +94,9 @@ export interface ImageInfo {
   height: number;
 }
 
+/** 우클릭 메뉴에서 시키는 상호작용 동작. 만든 캐릭터에는 이 동작의 그림이 함께 만들어진다. */
+export const INTERACTIONS: Action[] = ["shy", "laugh", "scorn", "curious", "notice"];
+
 export const ACTIONS: { id: Action; label: string; hint: string }[] = [
   { id: "idle", label: "대기", hint: "가만히 서 있을 때. 다른 동작의 그림이 없으면 이 그림을 씁니다." },
   { id: "walk", label: "걷기", hint: "바닥이나 창 위를 걸을 때" },
@@ -105,6 +109,11 @@ export const ACTIONS: { id: Action; label: string; hint: string }[] = [
   { id: "land", label: "착지", hint: "높은 곳에서 떨어져 바닥에 닿은 직후" },
   { id: "drag", label: "잡히기", hint: "마우스로 끌 때" },
   { id: "react", label: "반응", hint: "클릭하거나 다른 캐릭터를 만났을 때" },
+  { id: "shy", label: "부끄러워 함", hint: "우클릭 메뉴에서 '부끄러워 함'을 골랐을 때" },
+  { id: "laugh", label: "웃음", hint: "우클릭 메뉴에서 '웃음'을 골랐을 때" },
+  { id: "scorn", label: "한심", hint: "우클릭 메뉴에서 '한심'을 골랐을 때" },
+  { id: "curious", label: "궁금함", hint: "우클릭 메뉴에서 '궁금함'을 골랐을 때" },
+  { id: "notice", label: "유저를 발견", hint: "우클릭 메뉴에서 '유저를 발견'을 골랐을 때" },
 ];
 
 export function newCharacter(): Character {

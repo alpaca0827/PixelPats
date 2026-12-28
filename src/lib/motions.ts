@@ -49,6 +49,8 @@ export function makeMotions({ stand: raw, stride: rawStride = [], anchorX = raw.
   const low = Math.round(stand.height / 4);
   // 끌려갈 때는 머리를 고정하고 발을 흔든다.
   const swing = (n: number) => flipY(lean(flipY(stand), n));
+  // 상호작용: 메뉴에서 시키면 한 번 재생한다.
+  const turned = (ms: number): Shot => ({ ...shot(flipX(stand), ms), anchorX: stand.width - ax });
 
   const all: Record<Action, Shot[]> = {
     idle: [shot(stand, 600), shot(squash(stand, unit), 500)],
@@ -62,6 +64,35 @@ export function makeMotions({ stand: raw, stride: rawStride = [], anchorX = raw.
     land: [shot(squash(stand, unit * 4), 200)],
     drag: [shot(swing(unit * 3), 180), shot(stand, 120), shot(swing(-unit * 3), 180), shot(stand, 120)],
     react: [0, 4, 6, 4, 0].map((up) => shot(up ? stand : squash(stand, unit * 2), 90, up * unit)),
+    // 부끄러워 함: 몸을 낮추고 좌우로 조금씩 기울인다.
+    shy: [
+      shot(squash(stand, unit * 2), 260),
+      shot(lean(stand, unit * 2), 240, 0),
+      shot(lean(stand, -unit * 2), 240, 0),
+      shot(lean(stand, unit * 2), 240, 0),
+      shot(squash(stand, unit * 2), 300),
+    ],
+    // 웃음: 몸을 낮췄다가 통통 튄다.
+    laugh: [0, 1, 2, 1, 2, 1, 0].map((up) => shot(up % 2 ? squash(stand, unit) : stand, 90, up * unit)),
+    // 한심: 고개를 돌려 등을 보였다가 다시 돌아본다.
+    scorn: [shot(stand, 180), turned(520), turned(480), shot(stand, 220)],
+    // 궁금함: 이쪽저쪽 기울이며 살핀다.
+    curious: [
+      shot(lean(stand, unit * 2), 260),
+      shot(lean(stand, unit * 3), 260, unit),
+      shot(lean(stand, -unit * 2), 280),
+      shot(lean(stand, -unit * 3), 260, unit),
+      shot(stand, 260),
+    ],
+    // 유저를 발견: 움찔 놀란 뒤 깡충 뛰어오른다.
+    notice: [
+      shot(squash(stand, unit * 3), 110),
+      shot(stand, 180, unit * 5),
+      shot(stand, 180, unit * 3),
+      shot(stand, 200, 0),
+      shot(squash(stand, unit), 160),
+      shot(stand, 300),
+    ],
   };
   if (left) for (const key of Object.keys(all) as Action[]) all[key] = all[key].map(mirror);
   return all;

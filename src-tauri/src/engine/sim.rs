@@ -307,6 +307,8 @@ impl Body {
             Action::Sit => rng.range(4.0, 10.0),
             Action::Sleep => rng.range(10.0, 30.0),
             Action::React => 1.2,
+            Action::Shy | Action::Curious => rng.range(1.8, 2.6),
+            Action::Laugh | Action::Scorn | Action::Notice => rng.range(1.2, 2.0),
             _ => rng.range(1.5, 4.0),
         };
         if matches!(action, Action::Walk | Action::Run) && rng.unit() < 0.5 {
@@ -466,7 +468,8 @@ impl Body {
         let (dx, dy) = (tx - self.x, ty - (self.y + self.center_dy));
         let distance = dx.hypot(dy);
 
-        let reacting = self.action == Action::React && self.timer > 0.0;
+        let reacting = (self.action == Action::React || self.action.is_interaction())
+            && self.timer > 0.0;
         // 커서를 가리지 않을 만큼 떨어져 멈추고, 경계에서 떨리지 않게 여유를 둔다.
         let near = self.half_width.max(self.half_height) + 30.0;
         let limit = if self.action == Action::Idle {
@@ -500,7 +503,9 @@ impl Body {
         if !self.keep_support(world) {
             return;
         }
-        let busy = matches!(self.action, Action::React | Action::Land) && self.timer > 0.0;
+        let busy = (matches!(self.action, Action::React | Action::Land)
+            || self.action.is_interaction())
+            && self.timer > 0.0;
         if let Some(action) = self.queued.take_if(|_| !busy) {
             self.begin(action, rng);
         } else if self.timer <= 0.0 {
@@ -975,6 +980,44 @@ mod tests {
             !greet(&mut a, &mut b),
             "쿨다운 동안에는 다시 인사하지 않는다"
         );
+    }
+
+    #[test]
+    fn menu_interactions_play_once_and_are_not_chosen_alone() {
+        let (c, w) = (sample(), world());
+        let others = [
+            Action::Shy,
+            Action::Laugh,
+            Action::Scorn,
+            Action::Curious,
+            Action::Notice,
+        ];
+        for action in others {
+            let mut b = Body::new(500.0, 800.0, false);
+            b.support = Support::Floor;
+            b.set(Action::Idle, 1.0);
+            b.command(action, &mut Rng::new(3));
+            assert_eq!(b.action, action);
+            run(&mut b, &c, &w, 0.6);
+            assert_eq!(b.action, action, "시키지 않으면 끝나기 전에 바뀌지 않는다");
+            run(&mut b, &c, &w, 5.0);
+            assert!(!others.contains(&b.action), "끝나면 다른 행동으로 돌아간다");
+            assert!(matches!(b.action, Action::Idle | Action::Walk | Action::Run | Action::Sit | Action::Sleep));
+        }
+        // 스스로 고르는 동작 목록에는 들어가지 않는다.
+        let mut seen = std::collections::HashSet::new();
+        for seed in 1..=4 {
+            let mut rng = Rng::new(seed * 7919);
+            let mut b = Body::new(500.0, 800.0, false);
+            b.support = Support::Floor;
+            for _ in 0..60 * 60 * 5 {
+                b.step(&c, &w, &mut rng, DT);
+                seen.insert(b.action);
+            }
+        }
+        for action in others {
+            assert!(!seen.contains(&action), "{action:?}은 스스로 하지 않는다");
+        }
     }
 
     #[test]

@@ -360,6 +360,11 @@ fn animations() -> Vec<(Action, (f64, f64), Frames)> {
         (Action::Land, perch, landed),
         (Action::Drag, (72.0, 108.0), flutter(30, false)),
         (Action::React, hover, flutter(50, true)),
+        (Action::Shy, hover, flutter(120, true)),
+        (Action::Laugh, hover, flutter(45, true)),
+        (Action::Scorn, hover, flutter(100, false)),
+        (Action::Curious, hover, flutter(65, true)),
+        (Action::Notice, hover, flutter(55, true)),
     ]
 }
 
@@ -434,7 +439,7 @@ mod tests {
     #[test]
     fn has_every_action() {
         let c = create(&Store::memory()).unwrap();
-        assert_eq!(c.animations.len(), 11);
+        assert_eq!(c.animations.len(), 16);
     }
 
     #[test]
