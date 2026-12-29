@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "pixelcore": {
+      "commit": "d136d716ee02b6f2df9df9ccdcaea386108ba0e3",
+      "computedHash": "4b61c5cbce136d78b36e15d1703c9952d4050650cf7237a65de7d12566c2e708",
+      "skillPath": "skills/pixelcore/SKILL.md",
+      "source": "xikhar/pixelcore",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
