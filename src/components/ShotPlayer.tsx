@@ -1,8 +1,7 @@
 import { useEffect, useRef } from "react";
 import { frameAt } from "../lib/animation";
 import type { Motions, Shot } from "../lib/motions";
-import type { Action } from "../lib/types";
-import { ACTIONS } from "../lib/types";
+import { actionLabel, type Action } from "../lib/types";
 
 /** 아직 저장하지 않은 프레임을 기준점에 맞춰 재생한다. */
 export function ShotPlayer({ shots, pixelated = true }: { shots: Shot[]; pixelated?: boolean }) {
@@ -38,12 +37,14 @@ export function ShotPlayer({ shots, pixelated = true }: { shots: Shot[]; pixelat
 export function MotionGrid({ motions, pixelated, only }: { motions: Motions; pixelated?: boolean; only?: Action[] }) {
   return (
     <ul className="motion-grid">
-      {ACTIONS.filter(({ id }) => motions[id] && (!only || only.includes(id))).map(({ id, label }) => (
-        <li key={id}>
-          <div className="stage"><ShotPlayer shots={motions[id]!} pixelated={pixelated} /></div>
-          <small>{label}</small>
-        </li>
-      ))}
+      {(Object.entries(motions) as [Action, Shot[] | undefined][])
+        .filter(([id, shots]) => shots?.length && (!only || only.includes(id)))
+        .map(([id, shots]) => (
+          <li key={id}>
+            <div className="stage"><ShotPlayer shots={shots!} pixelated={pixelated} /></div>
+            <small>{actionLabel(id)}</small>
+          </li>
+        ))}
     </ul>
   );
 }

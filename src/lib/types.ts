@@ -1,9 +1,17 @@
 // Rust의 src-tauri/src/model.rs와 같은 형태를 유지한다.
 
-export type Action =
+export type BuiltinAction =
   | "idle" | "walk" | "run" | "sit" | "sleep" | "climb"
   | "ceiling" | "fall" | "land" | "drag" | "react"
   | "shy" | "laugh" | "scorn" | "curious" | "notice";
+
+/** 기본 동작 이름이거나, 사용자가 붙인 동작 이름. Rust의 Action과 같은 형태다. */
+export type Action = BuiltinAction | (string & {});
+
+/** Rust의 MAX_ACTION_CHARS와 같은 값 */
+export const MAX_CUSTOM_ACTION = 24;
+/** Rust의 MAX_ACTIONS와 같은 값 */
+export const MAX_ACTIONS = 64;
 
 export interface Frame {
   image: string;
@@ -95,9 +103,9 @@ export interface ImageInfo {
 }
 
 /** 우클릭 메뉴에서 시키는 상호작용 동작. 만든 캐릭터에는 이 동작의 그림이 함께 만들어진다. */
-export const INTERACTIONS: Action[] = ["shy", "laugh", "scorn", "curious", "notice"];
+export const INTERACTIONS: BuiltinAction[] = ["shy", "laugh", "scorn", "curious", "notice"];
 
-export const ACTIONS: { id: Action; label: string; hint: string }[] = [
+export const ACTIONS: { id: BuiltinAction; label: string; hint: string }[] = [
   { id: "idle", label: "대기", hint: "가만히 서 있을 때. 다른 동작의 그림이 없으면 이 그림을 씁니다." },
   { id: "walk", label: "걷기", hint: "바닥이나 창 위를 걸을 때" },
   { id: "run", label: "달리기", hint: "빠르게 이동할 때" },
@@ -115,6 +123,33 @@ export const ACTIONS: { id: Action; label: string; hint: string }[] = [
   { id: "curious", label: "궁금함", hint: "우클릭 메뉴에서 '궁금함'을 골랐을 때" },
   { id: "notice", label: "유저를 발견", hint: "우클릭 메뉴에서 '유저를 발견'을 골랐을 때" },
 ];
+
+export const isBuiltinAction = (action: Action): action is BuiltinAction =>
+  ACTIONS.some((a) => a.id === action);
+
+/** 화면에 보여 줄 동작 이름. 사용자 동작은 붙인 이름을 그대로 쓴다. */
+export const actionLabel = (action: Action): string =>
+  ACTIONS.find((a) => a.id === action)?.label ?? action;
+
+export const actionHint = (action: Action): string =>
+  ACTIONS.find((a) => a.id === action)?.hint ??
+  `우클릭 메뉴에서 '${action}'을(를) 고르면 한 번 재생합니다.`;
+
+/**
+ * 새 사용자 동작 이름이 쓸 수 있는지 살핀다. 쓸 수 있으면 undefined.
+ * Rust의 Action::parse, Character::normalize와 같은 규칙을 따른다.
+ */
+export function addActionProblem(name: string, existing: Action[]): string | undefined {
+  if (existing.length >= MAX_ACTIONS) return `동작은 ${MAX_ACTIONS}개까지 쓸 수 있습니다.`;
+  const trimmed = name.trim();
+  if (!trimmed) return "동작 이름을 입력해 주세요.";
+  if ([...trimmed].length > MAX_CUSTOM_ACTION) return `동작 이름은 ${MAX_CUSTOM_ACTION}자까지 쓸 수 있습니다.`;
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(trimmed)) return "동작 이름에 줄바꿈이나 제어 문자를 쓸 수 없습니다.";
+  const lower = trimmed.toLowerCase();
+  if (ACTIONS.some((a) => a.id.toLowerCase() === lower)) return "기본 동작과 같은 이름은 쓸 수 없습니다.";
+  if (existing.some((a) => a.toLowerCase() === lower)) return "이미 있는 동작과 같은 이름입니다.";
+  return undefined;
+}
 
 export function newCharacter(): Character {
   return {

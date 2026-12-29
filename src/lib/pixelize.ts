@@ -1,5 +1,5 @@
-// 사진이나 AI 그림을 도트 스프라이트로 바꾸는 순수 함수.
-import { blank, type Pixels } from "./pixels";
+// 사진이나 AI 그림을 도트 스프라이트나 부드러운 그림 스프라이트로 바꾸는 순수 함수.
+import { blank, crop, type Pixels } from "./pixels";
 
 type Rgb = [number, number, number];
 
@@ -102,11 +102,11 @@ export function cutout(p: Pixels, tolerance: number): Pixels {
   return out;
 }
 
-function bounds(p: Pixels): Box | undefined {
+function bounds(p: Pixels, minAlpha = 128): Box | undefined {
   const b = { left: p.width, top: p.height, right: 0, bottom: 0 };
   for (let y = 0; y < p.height; y++) {
     for (let x = 0; x < p.width; x++) {
-      if (p.data[(y * p.width + x) * 4 + 3] < 128) continue;
+      if (p.data[(y * p.width + x) * 4 + 3] < minAlpha) continue;
       b.left = Math.min(b.left, x);
       b.right = Math.max(b.right, x + 1);
       b.top = Math.min(b.top, y);
@@ -246,6 +246,100 @@ export function lean(p: Pixels, amount: number): Pixels {
     }
   }
   return out;
+}
+
+/** 픽셀 사이를 미리 곱한 알파로 섞어 가장자리에 검은 테가 생기지 않게 한다. 좌표는 픽셀 중심이 정수다. */
+function sampleSmooth(p: Pixels, x: number, y: number): [number, number, number, number] {
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  const fx = x - x0, fy = y - y0;
+  let r = 0, g = 0, b = 0, a = 0;
+  const add = (ix: number, iy: number, weight: number) => {
+    if (weight <= 0 || ix < 0 || iy < 0 || ix >= p.width || iy >= p.height) return;
+    const i = (iy * p.width + ix) * 4;
+    const w = (p.data[i + 3] / 255) * weight;
+    r += p.data[i] * w;
+    g += p.data[i + 1] * w;
+    b += p.data[i + 2] * w;
+    a += w;
+  };
+  add(x0, y0, (1 - fx) * (1 - fy));
+  add(x0 + 1, y0, fx * (1 - fy));
+  add(x0, y0 + 1, (1 - fx) * fy);
+  add(x0 + 1, y0 + 1, fx * fy);
+  return a > 0 ? [r / a, g / a, b / a, a * 255] : [0, 0, 0, 0];
+}
+
+function putSmooth(out: Pixels, x: number, y: number, c: [number, number, number, number]) {
+  const i = (y * out.width + x) * 4;
+  out.data[i] = Math.round(c[0]);
+  out.data[i + 1] = Math.round(c[1]);
+  out.data[i + 2] = Math.round(c[2]);
+  out.data[i + 3] = Math.round(c[3]);
+}
+
+/** 픽셀을 섞어 부드럽게 크기를 바꾼다. 색은 줄이지 않는다. */
+export function resampleSmooth(p: Pixels, width: number, height: number): Pixels {
+  const out = blank(width, height);
+  const sx = p.width / width, sy = p.height / height;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      putSmooth(out, x, y, sampleSmooth(p, (x + 0.5) * sx - 0.5, (y + 0.5) * sy - 0.5));
+    }
+  }
+  return out;
+}
+
+/** 발은 그대로 두고 위쪽을 `rows`픽셀 낮춘다. 그림이 부드러워지는 캐릭터에 쓴다. */
+export function squashSmooth(p: Pixels, rows: number): Pixels {
+  const out = blank(p.width, p.height);
+  const shift = Math.max(0, Math.min(p.height, Math.round(rows)));
+  if (!shift) return copyPixels(p);
+  if (shift >= p.height) return out;
+  const span = p.height - 1 - shift;
+  for (let y = shift; y < p.height; y++) {
+    const sy = span > 0 ? ((y - shift) * (p.height - 1)) / span : p.height - 1;
+    for (let x = 0; x < p.width; x++) putSmooth(out, x, y, sampleSmooth(p, x, sy));
+  }
+  return out;
+}
+
+/** 발을 고정하고 위로 갈수록 옆으로 기울인다. 그림이 부드러워지는 캐릭터에 쓴다. */
+export function leanSmooth(p: Pixels, amount: number): Pixels {
+  const out = blank(p.width, p.height);
+  for (let y = 0; y < p.height; y++) {
+    const dx = amount * (1 - y / Math.max(1, p.height - 1));
+    for (let x = 0; x < p.width; x++) putSmooth(out, x, y, sampleSmooth(p, x - dx, y));
+  }
+  return out;
+}
+
+function copyPixels(p: Pixels): Pixels {
+  return { ...p, data: new Uint8ClampedArray(p.data) };
+}
+
+/**
+ * 배경을 지운 그림들을 부드럽게 줄이고 머리 위치를 맞춘다.
+ * 색을 양자화하지 않아 일러스트의 명암과 안티앨리어싱을 그대로 지킨다.
+ */
+export function toSmoothSprites(images: Pixels[], height: number): Pixels[] {
+  const scaled = images.map((p) => {
+    const box = bounds(p, 1);
+    if (!box) throw new Error("배경을 지웠더니 남은 그림이 없습니다. 배경 지우기 강도를 낮춰 보세요.");
+    const cut = crop(p, { x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top });
+    const width = Math.max(1, Math.round(cut.width * (height / cut.height)));
+    return resampleSmooth(cut, width, height);
+  });
+  const centers = scaled.map(headCenter);
+  const half = Math.ceil(Math.max(...scaled.map((p, i) => Math.max(centers[i], p.width - centers[i])))) + 1;
+  return scaled.map((p, k) => {
+    const out = blank(half * 2, height);
+    const dx = Math.round(half - centers[k]);
+    for (let y = 0; y < height; y++) {
+      const from = y * p.width * 4;
+      out.data.set(p.data.subarray(from, from + p.width * 4), (y * out.width + dx) * 4);
+    }
+    return out;
+  });
 }
 
 export function widen(p: Pixels, pad: number): Pixels {

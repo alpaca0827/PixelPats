@@ -162,6 +162,28 @@ canvas.player { object-fit: contain; min-width: 0; }
 .mini img { width: 28px; height: 28px; object-fit: contain; image-rendering: pixelated; }
 .actions .fill { margin-top: 10px; padding: 8px; justify-content: center; white-space: normal; font-size: 13px; border-color: var(--accent); color: #ffc9b3; flex-wrap: wrap; }
 .actions button[aria-current="true"] { background: var(--raised); color: #ffc9b3; }
+.action-item { display: flex; align-items: center; gap: 2px; }
+.actions .action-main { flex: 1; min-width: 0; }
+.action-main > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.actions .action-remove { flex: none; width: 22px; min-height: 28px; padding: 0; justify-content: center; background: none; border-color: transparent; color: var(--muted); opacity: .65; }
+.actions .action-remove:hover:not(:disabled) { opacity: 1; color: #ffb3a6; background: var(--hover); }
+.action-add { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); display: grid; gap: 6px; }
+.action-add select, .action-add input { width: 100%; min-width: 0; font-size: 12px; padding: 4px 8px; min-height: 30px; }
+.action-add form { display: grid; gap: 4px; }
+.actions .action-add button { justify-content: center; font-size: 12px; min-height: 28px; padding: 2px 6px; border-color: var(--line); background: var(--raised); }
+.actions .action-add button:hover:not(:disabled) { background: var(--hover); }
+.field-error { color: #ff9b8a; font-size: 11px; line-height: 1.4; }
+.motion-options { display: grid; gap: 8px; }
+.motion-options-title { display: flex; flex-direction: column; gap: 2px; font-weight: 600; }
+.motion-options-title small { font-weight: 400; }
+.motion-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.motion-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font-size: 13px; }
+.motion-chip button { width: 22px; min-height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); }
+.motion-chip button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.motion-add { display: flex; flex-wrap: wrap; gap: 6px; }
+.motion-add select { flex: 0 1 150px; min-width: 0; }
+.motion-add form { display: flex; flex: 1 1 260px; gap: 6px; min-width: 0; }
+.motion-add input { flex: 1; min-width: 0; }
 .canvas-area { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 10px 12px 6px; }
 .toolbar i { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
@@ -185,6 +207,7 @@ canvas.player { object-fit: contain; min-width: 0; }
 .pixel-canvas canvas { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
 .pixel-canvas.light, .stage.light { background: repeating-conic-gradient(#fff 0 25%, #e6e4ea 0 50%) 0 0 / 16px 16px; }
 .pixel-canvas.tool-move { cursor: move; }
+.pixel-canvas.tool-brush { cursor: none; }
 .surface { position: absolute; pointer-events: none; color: #5fd0ff; font-size: 11px; }
 .surface.floor, .surface.ceiling { left: -20px; right: -20px; border-top: 1px dashed #5fd0ffaa; }
 .surface.wall { top: -20px; bottom: -20px; border-left: 1px dashed #5fd0ffaa; }
@@ -195,10 +218,13 @@ canvas.player { object-fit: contain; min-width: 0; }
 .selection { position: absolute; pointer-events: none; outline: 1px dashed #fff; box-shadow: 0 0 0 1px #000; }
 /* 축소해서 볼 때 픽셀을 건너뛰면 가는 선이 사라진다. */
 .pixel-canvas.reduced canvas { image-rendering: auto; }
+/* 그림 모드에서는 픽셀을 뭉개지 않고 부드럽게 보여 준다. */
+.pixel-canvas.smooth canvas { image-rendering: auto; }
 .pixel-canvas .onion { opacity: .3; }
 .pixel-grid, .brush, .anchor { position: absolute; pointer-events: none; }
 .pixel-grid { inset: 0; background-image: linear-gradient(to right, #ffffff14 1px, transparent 1px), linear-gradient(to bottom, #ffffff14 1px, transparent 1px); }
 .brush { box-shadow: 0 0 0 1px #fff, 0 0 0 2px #000; }
+.brush.round { border-radius: 50%; }
 .anchor { width: 17px; height: 17px; transform: translate(-50%, -50%); background: linear-gradient(#5fd0ff, #5fd0ff) center / 1px 100% no-repeat, linear-gradient(#5fd0ff, #5fd0ff) center / 100% 1px no-repeat; }
 .anchor::after { content: ""; position: absolute; inset: 4px; border: 1px solid #5fd0ff; border-radius: 50%; }
 .strip { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }

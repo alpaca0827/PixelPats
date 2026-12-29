@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  blank, CLEAR, crop, drawLine, drawLineInto, drawShape, erase, flipX, floodFill, fromHex, getPixel, place, replaceColor, resample,
-  rotateLeft, shift, sliceGrid, toHex, usedColors, visibleRect, type Rgba,
+  blank, CLEAR, crop, drawLine, drawLineInto, drawShape, drawSoftLineInto, erase, flipX, floodFill, fromHex, getPixel, place,
+  replaceColor, resample, rotateLeft, shift, sliceGrid, startSoftStroke, toHex, usedColors, visibleRect, type Rgba,
 } from "./pixels";
 import { frameAt } from "./animation";
 
@@ -79,6 +79,42 @@ describe("pixels", () => {
     expect(getPixel(rotateLeft(p), 0, 0)).toEqual(RED);
   });
   it("색상 변환", () => expect(toHex(fromHex("#0a1bff"))).toBe("#0a1bff"));
+});
+
+describe("부드러운 붓", () => {
+  it("가운데는 진하게, 가장자리는 부드럽게 칠한다", () => {
+    const s = startSoftStroke(blank(16, 16));
+    const r = drawSoftLineInto(s, 8, 8, 8, 8, 6, RED);
+    expect(getPixel(s.pixels, 8, 8)).toEqual(RED);
+    const edge = getPixel(s.pixels, 11, 8);
+    expect(edge[3]).toBeGreaterThan(0);
+    expect(edge[3]).toBeLessThan(255);
+    expect(getPixel(s.pixels, 12, 8)).toEqual(CLEAR);
+    // 바뀐 곳은 돌려준 범위 안에만 있다.
+    expect(r).toEqual({ x: 5, y: 5, width: 7, height: 7 });
+    expect(getPixel(s.pixels, 0, 0)).toEqual(CLEAR);
+  });
+  it("한 획 안에서 겹쳐 칠해도 불투명도가 쌓이지 않는다", () => {
+    const once = startSoftStroke(blank(20, 20));
+    drawSoftLineInto(once, 4, 10, 16, 10, 6, RED, 0.5);
+    const twice = startSoftStroke(blank(20, 20));
+    drawSoftLineInto(twice, 4, 10, 16, 10, 6, RED, 0.5);
+    drawSoftLineInto(twice, 16, 10, 4, 10, 6, RED, 0.5);
+    expect(twice.pixels.data).toEqual(once.pixels.data);
+    const center = getPixel(once.pixels, 10, 10);
+    expect(center[3]).toBeGreaterThan(100);
+    expect(center[3]).toBeLessThan(150);
+  });
+  it("지우기는 투명도를 덜어 내고 바깥은 그대로 둔다", () => {
+    const base = drawShape(blank(16, 16), "rect", 0, 0, 15, 15, 1, RED, true);
+    const s = startSoftStroke(base);
+    drawSoftLineInto(s, 8, 8, 8, 8, 6, RED, 1, true);
+    expect(getPixel(s.pixels, 8, 8)[3]).toBe(0);
+    const edge = getPixel(s.pixels, 11, 8)[3];
+    expect(edge).toBeGreaterThan(0);
+    expect(edge).toBeLessThan(255);
+    expect(getPixel(s.pixels, 12, 8)).toEqual(RED);
+  });
 });
 
 describe("frameAt", () => {

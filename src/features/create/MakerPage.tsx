@@ -3,9 +3,14 @@ import { useMemo, useState } from "react";
 import { MotionGrid, ShotPlayer } from "../../components/ShotPlayer";
 import { Toggle, useUi } from "../../components/ui";
 import { api } from "../../lib/api";
-import { INTERACTIONS, type Character } from "../../lib/types";
+import type { Motions } from "../../lib/motions";
+import { ACTIONS, INTERACTIONS, isBuiltinAction, type Action, type Character } from "../../lib/types";
 import { buildCharacter } from "./build";
+import { MotionOptions } from "./MotionOptions";
 import { COLORS, lookMotions, PART_LABELS, PARTS, PRESETS, randomLook, type Look, type PartKind } from "./parts";
+
+/** 우클릭 상호작용이 아니어서 늘 저장되는 기본 동작. */
+const ALWAYS: Action[] = ACTIONS.filter((a) => !INTERACTIONS.includes(a.id)).map((a) => a.id);
 
 function ColorRow({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
@@ -26,8 +31,20 @@ export function MakerPage({ onDone }: { onDone: (c: Character, edit: boolean) =>
   const ui = useUi();
   const [look, setLook] = useState<Look>(PRESETS[0].look);
   const [name, setName] = useState("");
+  const [flows, setFlows] = useState<Action[]>(() => [...INTERACTIONS]);
   const [busy, setBusy] = useState(false);
-  const motions = useMemo(() => lookMotions(look), [look]);
+  const motions = useMemo<Motions>(() => {
+    const all = lookMotions(look);
+    const out: Motions = {};
+    // 기본 이동·반응 동작은 늘 넣고, 우클릭 상호작용은 고른 것만 넣는다.
+    for (const { id } of ACTIONS) {
+      if (!INTERACTIONS.includes(id) || flows.includes(id)) out[id] = all[id];
+    }
+    for (const action of flows) {
+      if (!isBuiltinAction(action)) out[action] = all.laugh;
+    }
+    return out;
+  }, [look, flows]);
   const set = (p: Partial<Look>) => setLook((l) => ({ ...l, ...p }));
 
   const finish = async (edit: boolean) => {
@@ -42,7 +59,7 @@ export function MakerPage({ onDone }: { onDone: (c: Character, edit: boolean) =>
   return (
     <div className="maker">
       <aside className="maker-view">
-        <div className="stage"><ShotPlayer shots={motions.idle} /></div>
+        <div className="stage"><ShotPlayer shots={motions.idle!} /></div>
         <MotionGrid motions={motions} only={["walk", "sit", "sleep", "climb", "drag", "react"]} />
         <label className="field">
           이름
@@ -54,7 +71,11 @@ export function MakerPage({ onDone }: { onDone: (c: Character, edit: boolean) =>
       <section className="panel">
         <div className="maker-interactions">
           <span>우클릭 상호작용</span>
-          <MotionGrid motions={motions} only={INTERACTIONS} />
+          <MotionGrid motions={motions} only={flows} />
+          <MotionOptions
+            value={flows} choices={INTERACTIONS} existing={[...ALWAYS, ...flows]} onChange={setFlows}
+            placeholder="새 상호작용 이름 (예: 춤추기)"
+          />
         </div>
         <div className="part">
           <span>시작 모습</span>

@@ -278,7 +278,7 @@ fn build(store: &Store, files: &Files, dir: &str, name: &str) -> Result<Characte
         }
         if !frames.is_empty() {
             animations.push(Animation {
-                action: *action,
+                action: action.clone(),
                 looped: *action != Action::Land,
                 frames,
             });

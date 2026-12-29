@@ -1,7 +1,7 @@
 // 부품을 골라 만드는 캐릭터의 그림. 모든 자세를 직접 그려 눈 깜박임과 걸음이 자연스럽다.
 import { lying, onCeiling, onWall, type Shot } from "../../lib/motions";
 import { blank, crop, fromHex, outline, place, visibleRect, type Pixels, type Rgba } from "../../lib/pixels";
-import type { Action } from "../../lib/types";
+import type { BuiltinAction } from "../../lib/types";
 
 export const PARTS = {
   body: [["blob", "말랑이"], ["kid", "꼬마"], ["ghost", "유령"], ["bean", "콩"]],
@@ -260,7 +260,7 @@ function sideways(p: Pixels): Pixels {
 }
 
 /** 부품으로 만든 캐릭터의 모든 동작 */
-export function lookMotions(look: Look): Record<Action, Shot[]> {
+export function lookMotions(look: Look): Record<BuiltinAction, Shot[]> {
   const ghost = look.body === "ghost";
   const shot = (pose: Pose, ms: number, lift = 0): Shot => ({ pixels: drawLook(look, pose), ms, anchorX: MID + 0.5, anchorY: SIDE + lift });
   const steps = (ms: number, bounce: number) => [

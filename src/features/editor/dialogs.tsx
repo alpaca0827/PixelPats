@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Modal, NumberField, Toggle } from "../../components/ui";
 import { toPng } from "../../lib/images";
 import { sliceGrid, usedColors, type Pixels } from "../../lib/pixels";
-import { ACTIONS, type Action } from "../../lib/types";
+import { ACTIONS, actionLabel, type Action } from "../../lib/types";
 
 const FRAME_SIZES = [32, 48, 64, 96, 128, 192, 256, 384, 512, 1024];
 /** Rust의 MAX_IMAGE_SIDE와 같은 값 */
@@ -116,10 +116,12 @@ export function guessGrid(width: number, height: number): [number, number] {
   return size ? [Math.min(width / size, 64), Math.min(height / size, 64)] : [Math.max(1, Math.min(Math.round(width / height), 64)), 1];
 }
 
-export function SheetDialog({ sheet, action, onClose, onDone }: {
+export function SheetDialog({ sheet, action, actions = ACTIONS.map((a) => a.id), onClose, onDone }: {
   sheet: Pixels;
   /** 모든 줄을 넣을 동작. 없으면 줄마다 다른 동작으로 시작한다. */
   action?: Action;
+  /** 고를 수 있는 동작. 기본 동작과 캐릭터의 사용자 동작을 넘긴다. */
+  actions?: Action[];
   onClose: () => void;
   onDone: (groups: [Action, Pixels[]][]) => void;
 }) {
@@ -137,7 +139,7 @@ export function SheetDialog({ sheet, action, onClose, onDone }: {
     };
   }, [sheet]);
   const cells = useMemo(() => sliceGrid(sheet, columns, rows), [sheet, columns, rows]);
-  const target = (r: number) => targets[r] ?? action ?? ACTIONS[r]?.id ?? "";
+  const target = (r: number) => targets[r] ?? action ?? actions[r] ?? "";
   const resize = (c: number, r: number) => {
     setGrid([c, r]);
     setOff(new Set());
@@ -167,7 +169,7 @@ export function SheetDialog({ sheet, action, onClose, onDone }: {
           {cells.map((_, r) => (
             <select key={r} aria-label={`${r + 1}번째 줄의 동작`} value={target(r)} onChange={(e) => setTargets((t) => ({ ...t, [r]: e.target.value as Action | "" }))}>
               <option value="">넣지 않음</option>
-              {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+              {actions.map((id) => <option key={id} value={id}>{actionLabel(id)}</option>)}
             </select>
           ))}
         </div>
@@ -199,9 +201,9 @@ export function SheetDialog({ sheet, action, onClose, onDone }: {
 }
 
 const KEYS: [string, string][] = [
-  ["B / E / G / I", "연필 / 지우개 / 채우기 / 색 추출"], ["V", "그림 옮기기"], ["M", "영역 선택 (전문가)"],
+  ["B / P / E / G / I", "연필 / 부드러운 붓 / 지우개 / 채우기 / 색 추출"], ["V", "그림 옮기기"], ["M", "영역 선택 (전문가)"],
   ["L / U / O", "직선 / 사각형 / 원 (전문가)"], ["A", "기준점 (전문가)"], ["[  ]", "붓 크기 줄이기 / 키우기"],
-  ["오른쪽 버튼", "연필을 쓰다가 바로 지우기"], ["Alt + 클릭", "색 추출"],
+  ["오른쪽 버튼", "연필이나 부드러운 붓을 쓰다가 바로 지우기"], ["Alt + 클릭", "색 추출"],
   ["Ctrl + 휠", "확대와 축소"], ["Space + 끌기", "화면 옮기기"], [",  .", "이전 / 다음 프레임"], ["방향키", "그림이나 선택 영역을 1px 옮기기 (옮기기, 선택 도구)"],
   ["Ctrl + C / X / V", "복사 / 잘라내기 / 붙여넣기"], ["Delete", "선택 영역 지우기, 선택이 없으면 프레임 삭제"], ["Ctrl + D", "프레임 복제"],
   ["Ctrl + Z / Y", "실행 취소 / 다시 실행"], ["Ctrl + S", "저장"],

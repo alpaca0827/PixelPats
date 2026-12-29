@@ -308,7 +308,9 @@ impl Body {
             Action::Sleep => rng.range(10.0, 30.0),
             Action::React => 1.2,
             Action::Shy | Action::Curious => rng.range(1.8, 2.6),
-            Action::Laugh | Action::Scorn | Action::Notice => rng.range(1.2, 2.0),
+            Action::Laugh | Action::Scorn | Action::Notice | Action::Custom(_) => {
+                rng.range(1.2, 2.0)
+            }
             _ => rng.range(1.5, 4.0),
         };
         if matches!(action, Action::Walk | Action::Run) && rng.unit() < 0.5 {
@@ -327,11 +329,11 @@ impl Body {
             (Action::Sleep, w.sleep),
         ];
         // 그림이 없는 동작은 고르지 않는다. 단, 대기는 언제나 가능하다.
-        let usable = |a: Action| a == Action::Idle || c.animation(a).is_some();
-        let total: f64 = options.iter().filter(|o| usable(o.0)).map(|o| o.1).sum();
+        let usable = |a: &Action| *a == Action::Idle || c.animation(a).is_some();
+        let total: f64 = options.iter().filter(|o| usable(&o.0)).map(|o| o.1).sum();
         let mut pick = rng.unit() * total;
         let mut chosen = Action::Idle;
-        for (a, weight) in options.into_iter().filter(|o| usable(o.0)) {
+        for (a, weight) in options.into_iter().filter(|o| usable(&o.0)) {
             if pick < weight {
                 chosen = a;
                 break;
@@ -723,7 +725,7 @@ mod tests {
             let mut b = Body::new(500.0, 100.0, false);
             for _ in 0..60 * 60 * 10 {
                 b.step(&c, &w, &mut rng, DT);
-                seen.insert(b.action);
+                seen.insert(b.action.clone());
                 assert!(
                     (0.0..=1000.0).contains(&b.x) && (0.0..=800.0).contains(&b.y),
                     "{b:?}"
@@ -910,7 +912,8 @@ mod tests {
             gap(&b, 800.0, 300.0) < 100.0,
             "공중에 있는 커서까지 간다 {b:?}"
         );
-        assert_eq!((b.action, b.support), (Action::Idle, Support::Flying));
+        assert_eq!(b.action, Action::Idle);
+        assert_eq!(b.support, Support::Flying);
 
         b.react();
         assert_eq!(b.action, Action::React, "떠 있을 때도 클릭에 반응한다");
@@ -992,11 +995,11 @@ mod tests {
             Action::Curious,
             Action::Notice,
         ];
-        for action in others {
+        for action in others.clone() {
             let mut b = Body::new(500.0, 800.0, false);
             b.support = Support::Floor;
             b.set(Action::Idle, 1.0);
-            b.command(action, &mut Rng::new(3));
+            b.command(action.clone(), &mut Rng::new(3));
             assert_eq!(b.action, action);
             run(&mut b, &c, &w, 0.6);
             assert_eq!(b.action, action, "시키지 않으면 끝나기 전에 바뀌지 않는다");
@@ -1012,12 +1015,79 @@ mod tests {
             b.support = Support::Floor;
             for _ in 0..60 * 60 * 5 {
                 b.step(&c, &w, &mut rng, DT);
-                seen.insert(b.action);
+                seen.insert(b.action.clone());
             }
         }
         for action in others {
             assert!(!seen.contains(&action), "{action:?}은 스스로 하지 않는다");
         }
+    }
+
+    #[test]
+    fn custom_actions_play_once_when_commanded_only() {
+        let (mut c, w) = (sample(), world());
+        let dance = Action::Custom("춤추기".into());
+        let mut anim = c
+            .animation(Action::Laugh)
+            .expect("기본 마스코트에는 웃음 동작이 있다")
+            .clone();
+        anim.action = dance.clone();
+        c.animations.push(anim);
+        c.normalize().unwrap();
+
+        let mut b = Body::new(500.0, 800.0, false);
+        b.support = Support::Floor;
+        b.set(Action::Idle, 1.0);
+        b.command(dance.clone(), &mut Rng::new(3));
+        assert_eq!(b.action, dance);
+        run(&mut b, &c, &w, 0.5);
+        assert_eq!(b.action, dance, "명령한 사용자 동작을 유지한다");
+        run(&mut b, &c, &w, 5.0);
+        assert_ne!(b.action, dance, "한 번 재생한 뒤 다른 행동으로 돌아간다");
+
+        // 사용자 동작은 스스로 고르지 않는다. 그림이 있는 다른 동작도 함께 둔다.
+        let mut seen = std::collections::HashSet::new();
+        for seed in 1..=4 {
+            let mut rng = Rng::new(seed * 7919);
+            let mut b = Body::new(500.0, 800.0, false);
+            b.support = Support::Floor;
+            for _ in 0..60 * 60 * 3 {
+                b.step(&c, &w, &mut rng, DT);
+                seen.insert(b.action.clone());
+            }
+        }
+        assert!(!seen.contains(&dance), "사용자 동작은 스스로 하지 않는다");
+    }
+
+    #[test]
+    fn custom_action_names_are_validated() {
+        let mut c = sample();
+        assert!(Action::parse("  춤추기  ").is_some());
+        assert_eq!(
+            Action::parse("Walk"),
+            None,
+            "기본 동작 이름은 대소문자가 달라도 쓸 수 없다"
+        );
+        assert_eq!(Action::parse(""), None);
+        assert_eq!(Action::parse("가".repeat(25).as_str()), None);
+        assert_eq!(Action::parse("줄\n바꿈"), None);
+
+        let mut dance = c.animation(Action::Laugh).unwrap().clone();
+        dance.action = Action::Custom("춤추기".into());
+        c.animations.push(dance.clone());
+        assert!(c.clone().normalize().is_ok());
+        let mut baseline = sample();
+        baseline.animations.push(dance.clone());
+        baseline.animations.push(dance);
+        assert!(
+            baseline.normalize().is_err(),
+            "같은 사용자 동작이 두 번 있으면 거부한다"
+        );
+        let mut clash = sample();
+        let mut laugh = clash.animation(Action::Laugh).unwrap().clone();
+        laugh.action = Action::Custom(" Laugh ".into());
+        clash.animations.push(laugh);
+        assert!(clash.normalize().is_err(), "대소문자만 다른 기본 동작과 겹치면 거부한다");
     }
 
     #[test]

@@ -117,6 +117,81 @@ export function clip(r: Rect, p: Pixels): Rect | undefined {
   return width > 0 && height > 0 ? { x, y, width, height } : undefined;
 }
 
+/** 한 번의 부드러운 붓질. 겹쳐 칠한 곳에 불투명도가 쌓이지 않게 시작 그림과 닿은 비율을 함께 들고 있다. */
+export interface SoftStroke {
+  base: Pixels;
+  pixels: Pixels;
+  mask: Float32Array;
+}
+
+export function startSoftStroke(base: Pixels): SoftStroke {
+  return { base, pixels: copy(base), mask: new Float32Array(base.width * base.height) };
+}
+
+/**
+ * 두 점 사이를 둥근 붓으로 칠한다. 가장자리는 거리에 따라 부드럽게 섞고,
+ * 한 획 안에서 겹친 곳은 가장 진하게 닿은 비율만 쓴다. `p`를 직접 고치고 바뀐 영역을 돌려준다.
+ */
+export function drawSoftLineInto(
+  stroke: SoftStroke, x0: number, y0: number, x1: number, y1: number,
+  size: number, color: Rgba, opacity = 1, erase = false,
+): Rect {
+  const { base, pixels, mask } = stroke;
+  const alphaScale = Math.max(0, Math.min(1, opacity));
+  if (size <= 0 || alphaScale <= 0) return { x: 0, y: 0, width: 0, height: 0 };
+  const { width, height, data } = pixels;
+  const src = base.data;
+  const radius = size / 2;
+  const reach = radius + 0.5;
+  const ax = x0 + 0.5, ay = y0 + 0.5;
+  const bx = x1 + 0.5, by = y1 + 0.5;
+  const dx = bx - ax, dy = by - ay;
+  const length2 = dx * dx + dy * dy;
+  const left = Math.max(0, Math.floor(Math.min(ax, bx) - reach));
+  const right = Math.min(width, Math.ceil(Math.max(ax, bx) + reach));
+  const top = Math.max(0, Math.floor(Math.min(ay, by) - reach));
+  const bottom = Math.min(height, Math.ceil(Math.max(ay, by) + reach));
+  let minX = width, minY = height, maxX = -1, maxY = -1;
+  for (let y = top; y < bottom; y++) {
+    const py = y + 0.5;
+    for (let x = left; x < right; x++) {
+      const px = x + 0.5;
+      const t = length2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length2)) : 0;
+      const distance = Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+      const coverage = Math.max(0, Math.min(1, radius - distance + 0.5));
+      const at = y * width + x;
+      if (coverage <= 0 || coverage <= mask[at]) continue;
+      mask[at] = coverage;
+      const i = at * 4;
+      const sa = coverage * alphaScale;
+      if (erase) {
+        data[i] = src[i];
+        data[i + 1] = src[i + 1];
+        data[i + 2] = src[i + 2];
+        data[i + 3] = Math.round(src[i + 3] * (1 - sa));
+      } else {
+        const da = src[i + 3] / 255;
+        const oa = sa + da * (1 - sa);
+        if (oa <= 0) {
+          data[i] = 0; data[i + 1] = 0; data[i + 2] = 0; data[i + 3] = 0;
+        } else {
+          data[i] = Math.round((color[0] * sa + src[i] * da * (1 - sa)) / oa);
+          data[i + 1] = Math.round((color[1] * sa + src[i + 1] * da * (1 - sa)) / oa);
+          data[i + 2] = Math.round((color[2] * sa + src[i + 2] * da * (1 - sa)) / oa);
+          data[i + 3] = Math.round(oa * 255);
+        }
+      }
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+  }
+  return maxX < 0
+    ? { x: 0, y: 0, width: 0, height: 0 }
+    : { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+}
+
 /** 보이는 픽셀을 모두 담는 가장 작은 사각형 */
 export function visibleRect(p: Pixels): Rect | undefined {
   let left = p.width, top = p.height, right = -1, bottom = -1;

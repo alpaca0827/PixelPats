@@ -1,5 +1,5 @@
 import { ImagePlus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { MotionGrid } from "../../components/ShotPlayer";
 import { Slider, Toggle, useUi } from "../../components/ui";
 import { api } from "../../lib/api";
@@ -7,8 +7,9 @@ import { decodeWithin } from "../../lib/images";
 import { makeMotions, type Motions } from "../../lib/motions";
 import { cutout } from "../../lib/pixelize";
 import { crop, usedColors, visibleRect, type Pixels } from "../../lib/pixels";
-import type { Character } from "../../lib/types";
-import { animate, buildCharacter, startScale } from "./build";
+import { ACTIONS, type Action, type Character } from "../../lib/types";
+import { animate, buildCharacter, selectMotions, startScale } from "./build";
+import { MotionOptions } from "./MotionOptions";
 
 const WORK_SIDE = 1024;
 const HEIGHTS = [32, 48, 64, 96, 128, 192, 256];
@@ -29,9 +30,12 @@ export function PicturePage({ dropped, onDone }: { dropped?: File; onDone: (c: C
   const [clear, setClear] = useState(true);
   const [tolerance, setTolerance] = useState(60);
   const [facing, setFacing] = useState<"left" | "right">("right");
+  const [selected, setSelected] = useState<Action[]>(() => ACTIONS.map(({ id }) => id));
   const [result, setResult] = useState<{ motions: Motions; height: number }>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const motions = useMemo(() => result && selectMotions(result.motions, selected), [result, selected]);
+  const choices = useMemo<Action[]>(() => ACTIONS.map(({ id }) => id), []);
 
   const open = async (f: File) => {
     const p = await ui.attempt(decodeWithin(f, WORK_SIDE).catch(() => {
@@ -74,7 +78,7 @@ export function PicturePage({ dropped, onDone }: { dropped?: File; onDone: (c: C
         } else {
           const box = visibleRect(cut);
           if (!box) throw new Error("배경을 지웠더니 남은 그림이 없습니다. 배경 지우기 강도를 낮춰 보세요.");
-          setResult({ motions: makeMotions({ stand: crop(cut, box), facing }), height: box.height });
+          setResult({ motions: makeMotions({ stand: crop(cut, box), facing, smooth: true }), height: box.height });
         }
         setProblem(undefined);
       } catch (e) {
@@ -86,10 +90,10 @@ export function PicturePage({ dropped, onDone }: { dropped?: File; onDone: (c: C
   }, [source, small, dots, height, colors, clear, tolerance, facing]);
 
   const finish = async (edit: boolean) => {
-    if (!result) return;
+    if (!result || !motions) return;
     setBusy(true);
     const c = await ui.attempt(
-      buildCharacter(result.motions, { name, facing, pixelated: dots || result.height <= 256, scale: startScale(result.height) }).then(api.saveCharacter),
+      buildCharacter(motions, { name, facing, pixelated: dots, scale: startScale(result.height) }).then(api.saveCharacter),
     );
     setBusy(false);
     if (c) onDone(c, edit);
@@ -116,7 +120,7 @@ export function PicturePage({ dropped, onDone }: { dropped?: File; onDone: (c: C
         <section className="panel">
           <h2>이렇게 움직입니다</h2>
           {problem && <p className="muted">{problem}</p>}
-          {result && <MotionGrid motions={result.motions} pixelated={dots || result.height <= 256} />}
+          {motions && <MotionGrid motions={motions} pixelated={dots} />}
           <div className="option">
             <span>그림이 보는 쪽<small>벽을 오르거나 달릴 때 방향이 맞게 됩니다.</small></span>
             <div className="button-row">
@@ -154,13 +158,17 @@ export function PicturePage({ dropped, onDone }: { dropped?: File; onDone: (c: C
               </div>
             </>
           )}
+          <MotionOptions
+            title="만들 동작" hint="×로 빼거나, 기본 동작을 다시 넣거나, 새 이름의 동작을 더할 수 있습니다. 대기는 뺄 수 없습니다."
+            value={selected} choices={choices} onChange={setSelected}
+          />
           <label className="field">
             이름
             <input value={name} maxLength={80} placeholder="새 캐릭터" onChange={(e) => setName(e.target.value)} />
           </label>
           <div className="modal-actions">
-            <button disabled={!result || busy} onClick={() => void finish(true)}>편집기에서 더 다듬기</button>
-            <button className="primary" disabled={!result || busy} onClick={() => void finish(false)}>완성하고 바탕화면에 부르기</button>
+            <button disabled={!motions || busy} onClick={() => void finish(true)}>편집기에서 더 다듬기</button>
+            <button className="primary" disabled={!motions || busy} onClick={() => void finish(false)}>완성하고 바탕화면에 부르기</button>
           </div>
         </section>
       )}

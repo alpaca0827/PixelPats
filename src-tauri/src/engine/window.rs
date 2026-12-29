@@ -76,7 +76,7 @@ impl Loaded {
     }
 
     fn sprite(&self, body: &Body) -> Option<Rc<Sprite>> {
-        let anim = self.character.resolve(body.action)?;
+        let anim = self.character.resolve(&body.action)?;
         let ai = self
             .character
             .animations
@@ -790,8 +790,8 @@ impl Pet {
     }
 }
 
-// 우클릭 메뉴에서 시키는 동작. 달리기는 자동 이동에만 쓰고 여기서는 뺀다.
-const MENU_ACTIONS: [(Action, &str); 9] = [
+// 우클릭 메뉴에서 시키는 기본 동작. 달리기는 자동 이동에만 쓰고 여기서는 뺀다.
+const MENU_FIXED: [(Action, &str); 9] = [
     (Action::Idle, "가만히 있기"),
     (Action::Walk, "걷기"),
     (Action::Sit, "앉기"),
@@ -802,6 +802,23 @@ const MENU_ACTIONS: [(Action, &str); 9] = [
     (Action::Curious, "궁금함"),
     (Action::Notice, "유저를 발견"),
 ];
+/// 캐릭터에 그림이 있는 동작만 메뉴에 올린다. 대기는 언제나 남기고,
+/// 사용자 동작은 애니메이션에 넣은 순서대로 이름을 그대로 보여 준다.
+fn menu_actions(c: &Character) -> Vec<(Action, String)> {
+    let mut out: Vec<(Action, String)> = MENU_FIXED
+        .iter()
+        .filter(|entry| entry.0 == Action::Idle || c.animation(&entry.0).is_some())
+        .map(|(a, label)| (a.clone(), (*label).to_string()))
+        .collect();
+    for anim in &c.animations {
+        if let Action::Custom(name) = &anim.action {
+            if !anim.frames.is_empty() {
+                out.push((anim.action.clone(), name.clone()));
+            }
+        }
+    }
+    out
+}
 const MENU_PAUSE: usize = 100;
 const MENU_FOLLOW: usize = 101;
 const MENU_CLONE: usize = 102;
@@ -816,20 +833,12 @@ fn show_menu(hwnd: isize) {
         let s = s.as_ref()?;
         let p = s.pets.iter().find(|p| p.hwnd as isize == hwnd)?;
         let c = &p.loaded.character;
-        let actions: Vec<_> = MENU_ACTIONS
-            .iter()
-            .enumerate()
-            .filter(|(_, (a, _))| {
-                *a == Action::Idle || a.is_interaction() || c.animation(*a).is_some()
-            })
-            .map(|(i, (_, label))| (i + 1, *label))
-            .collect();
         Some((
             s.control,
             c.name.replace('&', "&&"),
             p.body.paused,
             p.body.follow,
-            actions,
+            menu_actions(c),
             p.id.clone(),
             next_form(&c.transform, p.before.as_deref()),
         ))
@@ -848,8 +857,8 @@ fn show_menu(hwnd: isize) {
         let check = |on: bool| if on { MF_CHECKED } else { 0 };
         add(MF_GRAYED, 0, &name);
         line();
-        for (id, label) in actions {
-            add(0, id, label);
+        for (i, (_, label)) in actions.iter().enumerate() {
+            add(0, i + 1, label);
         }
         if let Some((_, label)) = &form {
             add(0, MENU_TRANSFORM, label);
@@ -903,9 +912,9 @@ fn show_menu(hwnd: isize) {
             }
             MENU_DISMISS => s.remove(|p| p.hwnd as isize == hwnd),
             MENU_DISMISS_ALL => s.remove(|_| true),
-            n if (1..=MENU_ACTIONS.len()).contains(&n) => {
+            n if (1..=actions.len()).contains(&n) => {
                 let State { pets, rng, .. } = s;
-                pets[i].body.command(MENU_ACTIONS[n - 1].0, rng);
+                pets[i].body.command(actions[n - 1].0.clone(), rng);
                 false
             }
             _ => false,
@@ -939,7 +948,8 @@ fn next_form(link: &str, before: Option<&str>) -> Option<(String, &'static str)>
 
 #[cfg(test)]
 mod tests {
-    use super::next_form;
+    use super::{menu_actions, next_form};
+    use crate::model::Action;
 
     #[test]
     fn transform_menu_offers_a_way_back() {
@@ -949,6 +959,36 @@ mod tests {
         assert_eq!(label("", Some("a")), Some(("a".into(), "원래 모습으로")));
         assert_eq!(label("a", Some("a")), Some(("a".into(), "원래 모습으로")));
         assert_eq!(label("c", Some("a")), Some(("c".into(), "변신")));
+    }
+
+    #[test]
+    fn menu_hides_removed_actions_and_shows_custom_ones() {
+        let mut c = crate::builtin::create(&crate::store::Store::memory()).unwrap();
+        let all: Vec<String> = menu_actions(&c).iter().map(|(_, l)| l.clone()).collect();
+        assert!(all.contains(&"웃음".to_string()), "기본 상호작용이 보인다");
+        assert!(all.contains(&"가만히 있기".to_string()));
+
+        // 기본 상호작용과 일부 이동 동작을 빼면 메뉴에서도 사라진다.
+        c.animations.retain(|a| {
+            !matches!(
+                a.action,
+                Action::Laugh | Action::Walk | Action::Sit | Action::Sleep
+            )
+        });
+        let mut custom = c.animation(Action::Notice).unwrap().clone();
+        custom.action = Action::Custom("춤추기".into());
+        c.animations.push(custom);
+        c.normalize().unwrap();
+        let labels: Vec<String> = menu_actions(&c).iter().map(|(_, l)| l.clone()).collect();
+        for gone in ["웃음", "걷기", "앉기", "잠자기"] {
+            assert!(!labels.contains(&gone.to_string()), "{gone}은 빠진다");
+        }
+        assert_eq!(labels.last().map(String::as_str), Some("춤추기"));
+        assert!(labels.contains(&"가만히 있기".to_string()), "대기는 남는다");
+        assert_eq!(
+            menu_actions(&c).last().map(|(a, _)| a),
+            Some(&Action::Custom("춤추기".into()))
+        );
     }
 }
 

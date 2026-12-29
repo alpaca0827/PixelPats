@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import {
-  CLEAR, copy, drawLineInto, drawShape, floodFill, fromHex, getPixel, place, rectOf, replaceColor, toHex,
-  type Pixels, type Rect, type Rgba, type Shape,
+  CLEAR, copy, drawLineInto, drawShape, drawSoftLineInto, floodFill, fromHex, getPixel, place, rectOf, replaceColor,
+  startSoftStroke, toHex, type Pixels, type Rect, type Rgba, type Shape, type SoftStroke,
 } from "../../lib/pixels";
 
-export type Tool = "pencil" | "eraser" | "fill" | "picker" | "move" | "select" | "anchor" | Shape;
+export type Tool = "pencil" | "brush" | "eraser" | "fill" | "picker" | "move" | "select" | "anchor" | Shape;
 
 /** 바탕에서 떼어 낸 조각. 다시 옮겨도 밑의 그림이 지워지지 않게 바탕을 따로 둔다. */
 export interface Piece { base: Pixels; pixels: Pixels; x: number; y: number }
@@ -26,6 +26,10 @@ interface Props {
   /** 채우기가 이어지지 않은 같은 색까지 바꾼다. */
   everywhere: boolean;
   symmetry: boolean;
+  /** 부드러운 붓의 불투명도 (0~1) */
+  opacity: number;
+  /** 픽셀을 뭉개지 않고 부드럽게 보여 줄 그림인지 */
+  smooth: boolean;
   zoom: number;
   grid: boolean;
   light: boolean;
@@ -57,7 +61,7 @@ function Onion({ pixels, dx, dy, zoom }: { pixels: Pixels; dx: number; dy: numbe
 
 /** 끄는 동안의 상태. 손을 떼면 한 번에 기록되어 실행 취소 한 단계가 된다. */
 type Drag =
-  | { kind: "stroke"; pixels: Pixels; image: ImageData; at: Point; color: Rgba }
+  | { kind: "stroke"; pixels: Pixels; image: ImageData; at: Point; color: Rgba; soft?: SoftStroke; erase: boolean }
   | { kind: "shape"; shape: Shape; from: Point; result?: Pixels }
   | { kind: "select"; from: Point; area?: Rect }
   | { kind: "move"; from: Point; piece: Piece; x: number; y: number };
@@ -86,13 +90,19 @@ export function PixelCanvas(props: Props) {
     if (e.button !== 0 && e.button !== 2) return;
     const p = at(e);
     if (e.altKey) return pick(p);
-    const drawing = tool === "pencil" || tool === "eraser";
+    const drawing = tool === "pencil" || tool === "brush" || tool === "eraser";
     if (e.button === 2 && !drawing) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     if (drawing) {
-      const own = copy(pixels);
-      // 같은 메모리를 보므로 획을 그으면 이미지에도 바로 반영된다.
-      drag.current = { kind: "stroke", pixels: own, image: imageOf(own), at: p, color: tool === "eraser" || e.button === 2 ? CLEAR : fromHex(color) };
+      const erase = tool === "eraser" || e.button === 2;
+      if (tool === "brush") {
+        const soft = startSoftStroke(pixels);
+        drag.current = { kind: "stroke", pixels: soft.pixels, image: imageOf(soft.pixels), at: p, color: fromHex(color), soft, erase };
+      } else {
+        const own = copy(pixels);
+        // 같은 메모리를 보므로 획을 그으면 이미지에도 바로 반영된다.
+        drag.current = { kind: "stroke", pixels: own, image: imageOf(own), at: p, color: erase ? CLEAR : fromHex(color), erase };
+      }
       step(p, false);
     } else if (tool === "line" || tool === "rect" || tool === "ellipse") {
       drag.current = { kind: "shape", shape: tool, from: p };
@@ -126,13 +136,15 @@ export function PixelCanvas(props: Props) {
     if (!d || !ctx) return;
     if (d.kind === "stroke") {
       const line = (x0: number, x1: number) => {
-        const r = drawLineInto(d.pixels, x0, d.at.y, x1, p.y, size, d.color);
-        ctx.putImageData(d.image, 0, 0, r.x, r.y, r.width, r.height);
+        const r = d.soft
+          ? drawSoftLineInto(d.soft, x0, d.at.y, x1, p.y, size, d.color, props.opacity, d.erase)
+          : drawLineInto(d.pixels, x0, d.at.y, x1, p.y, size, d.color);
+        if (r.width > 0 && r.height > 0) ctx.putImageData(d.image, 0, 0, r.x, r.y, r.width, r.height);
       };
       line(d.at.x, p.x);
       if (symmetry) {
-        // 짝수 크기 붓도 가운데 선에 꼭 맞게 뒤집는다.
-        const k = pixels.width - size + 2 * Math.floor((size - 1) / 2);
+        // 둥근 붓은 픽셀 중심을 기준으로 뒤집고, 네모 붓은 짝수 크기도 가운데 선에 꼭 맞게 뒤집는다.
+        const k = d.soft ? pixels.width - 1 : pixels.width - size + 2 * Math.floor((size - 1) / 2);
         line(k - d.at.x, k - p.x);
       }
       d.at = p;
@@ -167,13 +179,14 @@ export function PixelCanvas(props: Props) {
 
   const w = pixels.width * zoom;
   const h = pixels.height * zoom;
-  const brush = tool === "pencil" || tool === "eraser" || tool === "line" ? size : 1;
+  const softTool = tool === "brush";
+  const brush = tool === "pencil" || tool === "eraser" || tool === "line" || softTool ? size : 1;
   const offset = Math.floor((brush - 1) / 2);
   const box = moving ?? selection;
   const { anchor, surface } = props;
   return (
     <div
-      className={`pixel-canvas tool-${tool}${zoom < 1 ? " reduced" : ""}${props.light ? " light" : ""}`} style={{ width: w, height: h }}
+      className={`pixel-canvas tool-${tool}${props.smooth ? " smooth" : ""}${zoom < 1 ? " reduced" : ""}${props.light ? " light" : ""}`} style={{ width: w, height: h }}
       onPointerDown={down}
       onPointerMove={(e) => {
         const p = at(e);
@@ -193,8 +206,13 @@ export function PixelCanvas(props: Props) {
       {symmetry && <div className="mirror" style={{ left: w / 2 }} />}
       {hover && !["anchor", "move", "select"].includes(tool) && inside(hover) && (
         <div
-          className="brush"
-          style={{ left: (hover.x - offset) * zoom, top: (hover.y - offset) * zoom, width: brush * zoom, height: brush * zoom }}
+          className={`brush${softTool ? " round" : ""}`}
+          style={softTool
+            ? {
+              left: (hover.x + 0.5 - brush / 2) * zoom, top: (hover.y + 0.5 - brush / 2) * zoom,
+              width: brush * zoom, height: brush * zoom,
+            }
+            : { left: (hover.x - offset) * zoom, top: (hover.y - offset) * zoom, width: brush * zoom, height: brush * zoom }}
         />
       )}
       {box && (selection || drag.current?.kind === "select") && (

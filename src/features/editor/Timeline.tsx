@@ -3,8 +3,13 @@ import { useRef, useState, type PointerEvent } from "react";
 import { useImageUrl } from "../../lib/images";
 import type { Frame } from "../../lib/types";
 
-export function Thumb({ hash, faded }: { hash: string; faded?: boolean }) {
-  return <img src={useImageUrl(hash)} alt="" draggable={false} className={faded ? "faded" : undefined} />;
+export function Thumb({ hash, faded, pixelated = true }: { hash: string; faded?: boolean; pixelated?: boolean }) {
+  return (
+    <img
+      src={useImageUrl(hash)} alt="" draggable={false} className={faded ? "faded" : undefined}
+      style={{ imageRendering: pixelated ? "pixelated" : "auto" }}
+    />
+  );
 }
 
 interface Props {
@@ -12,6 +17,8 @@ interface Props {
   index: number;
   /** 프레임마다 밀리초를 보여 준다. */
   detailed: boolean;
+  /** 픽셀을 선명하게 보여 줄지 */
+  pixelated?: boolean;
   onSelect: (i: number) => void;
   onMove: (from: number, to: number) => void;
   onBlank: () => void;
@@ -22,7 +29,7 @@ interface Props {
 }
 
 /** 프레임 목록. 끌어서 순서를 바꾼다. (Tauri가 파일 놓기를 받으려고 HTML 끌어다 놓기를 막으므로 포인터로 처리한다.) */
-export function Timeline({ frames, index, detailed, onSelect, onMove, ...on }: Props) {
+export function Timeline({ frames, index, detailed, pixelated, onSelect, onMove, ...on }: Props) {
   const list = useRef<HTMLOListElement>(null);
   /** 놓는 순간에는 화면이 아직 안 바뀌었을 수 있어 놓일 자리를 여기에도 적는다. */
   const press = useRef<{ from: number; x: number; gap?: number }>(undefined);
@@ -60,7 +67,7 @@ export function Timeline({ frames, index, detailed, onSelect, onMove, ...on }: P
                 onSelect(i);
               }}
             >
-              <Thumb hash={f.image} />
+              <Thumb hash={f.image} pixelated={pixelated} />
               <small>{detailed ? `${f.durationMs}ms` : i + 1}</small>
             </button>
           </li>

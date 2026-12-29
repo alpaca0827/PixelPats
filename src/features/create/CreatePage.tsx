@@ -1,15 +1,16 @@
 import { ImagePlus, Sparkles, Wand2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { MotionGrid } from "../../components/ShotPlayer";
 import { Slider, useUi } from "../../components/ui";
 import { api } from "../../lib/api";
 import { decodeWithin, fromBase64, toBase64, toPng } from "../../lib/images";
 import { cutout, pickKey } from "../../lib/pixelize";
 import type { Pixels } from "../../lib/pixels";
-import type { AiProvider, Character } from "../../lib/types";
+import { ACTIONS, type Action, type AiProvider, type Character } from "../../lib/types";
 import type { Motions } from "../../lib/motions";
-import { animate, buildCharacter, startScale } from "./build";
-import { characterPrompt, STEPS, stepPrompt } from "./prompts";
+import { animate, buildCharacter, illustrate, selectMotions, startScale } from "./build";
+import { MotionOptions } from "./MotionOptions";
+import { characterPrompt, STEPS, stepPrompt, type DrawStyle } from "./prompts";
 
 const MAX_PHOTOS = 4;
 /** Rust의 MAX_REFERENCE_SIDE와 같은 값 */
@@ -17,6 +18,8 @@ const REFERENCE_SIDE = 511;
 const WORK_SIDE = 1024;
 const HEIGHTS = [64, 96, 128, 192, 256, 384, 512];
 const COLORS = [8, 16, 24, 32, 64, 128];
+/** 그림 느낌일 때 원본 화질을 살리는 높이 */
+const ILLUSTRATION_HEIGHT = 512;
 const NAMES: Record<AiProvider, string> = { codex: "Codex", cloudflare: "Cloudflare", pollinations: "Pollinations" };
 
 interface Picture { id: number; pixels: Pixels; url: string }
@@ -37,11 +40,15 @@ export function CreatePage({ active, dropped, onSettings, onCreated }: {
   const [note, setNote] = useState("");
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [chosenId, setChosenId] = useState<number>();
+  const [style, setStyle] = useState<DrawStyle>("dots");
   const [height, setHeight] = useState(128);
   const [colors, setColors] = useState(32);
   const [tolerance, setTolerance] = useState(90);
+  const [selected, setSelected] = useState<Action[]>(() => ACTIONS.map(({ id }) => id));
   const [busy, setBusy] = useState<string>();
   const [result, setResult] = useState<Motions>();
+  const motions = useMemo(() => result && selectMotions(result, selected), [result, selected]);
+  const choices = useMemo<Action[]>(() => ACTIONS.map(({ id }) => id), []);
   const [problem, setProblem] = useState<string>();
   const [agreed, setAgreed] = useState("");
   /** 취소하면 값을 올려, 늦게 도착한 결과를 버린다. */
@@ -61,7 +68,7 @@ export function CreatePage({ active, dropped, onSettings, onCreated }: {
     const timer = setTimeout(() => {
       try {
         const [base, ...steps] = [chosen.pixels, ...chosen.steps].map((p) => cutout(p, tolerance));
-        setResult(animate(base, steps, height, colors));
+        setResult(style === "dots" ? animate(base, steps, height, colors) : illustrate(base, steps, ILLUSTRATION_HEIGHT));
         setProblem(undefined);
       } catch (e) {
         setResult(undefined);
@@ -69,7 +76,7 @@ export function CreatePage({ active, dropped, onSettings, onCreated }: {
       }
     }, 200);
     return () => clearTimeout(timer);
-  }, [chosen, height, colors, tolerance]);
+  }, [chosen, style, height, colors, tolerance]);
 
   const addPhotos = async (files: File[]) => {
     const room = MAX_PHOTOS - photos.length;
@@ -130,7 +137,7 @@ export function CreatePage({ active, dropped, onSettings, onCreated }: {
   const drawCharacter = () =>
     work("캐릭터를 그리는 중입니다", async (live) => {
       const images = await Promise.all(photos.map((p) => reference(p.pixels)));
-      const made = await draw(characterPrompt(pickKey(photos.map((p) => p.pixels)).name, note), images);
+      const made = await draw(characterPrompt(pickKey(photos.map((p) => p.pixels)).name, note, style), images);
       if (live()) await addCandidate(made.pixels, made.source);
     });
   const drawSteps = (c: Candidate) =>
@@ -139,15 +146,22 @@ export function CreatePage({ active, dropped, onSettings, onCreated }: {
       const image = await reference(c.pixels);
       const steps: Pixels[] = [];
       for (const pose of STEPS) {
-        steps.push((await draw(stepPrompt(key, pose), [image])).pixels);
+        steps.push((await draw(stepPrompt(key, pose, style), [image])).pixels);
         if (!live()) return;
       }
       setCandidates((list) => list.map((x) => (x.id === c.id ? { ...x, steps } : x)));
     });
 
   const finish = async () => {
-    if (!result) return;
-    const saved = await ui.attempt(buildCharacter(result, { name, scale: startScale(height) }).then(api.saveCharacter));
+    if (!motions) return;
+    const dots = style === "dots";
+    const saved = await ui.attempt(
+      buildCharacter(motions, {
+        name,
+        scale: startScale(dots ? height : ILLUSTRATION_HEIGHT),
+        pixelated: dots,
+      }).then(api.saveCharacter),
+    );
     if (saved) onCreated(saved);
   };
 
@@ -179,6 +193,16 @@ export function CreatePage({ active, dropped, onSettings, onCreated }: {
             원하는 느낌 (선택)
             <textarea rows={2} maxLength={500} value={note} placeholder="예: 빨간 망토를 두르고 웃는 얼굴" onChange={(e) => setNote(e.target.value)} />
           </label>
+          <div className="option">
+            <span>
+              그림 느낌
+              <small>도트는 콕콕 찍은 픽셀 그림, 그림은 부드러운 일러스트로 그리고 움직입니다.</small>
+            </span>
+            <div className="button-row">
+              <button aria-pressed={style === "dots"} onClick={() => setStyle("dots")}>도트</button>
+              <button aria-pressed={style === "illustration"} onClick={() => setStyle("illustration")}>그림</button>
+            </div>
+          </div>
           {services.length === 0 && (
             <div className="row">
               <p className="muted">AI로 그리려면 설정에서 Codex나 무료 서비스를 등록해야 합니다.</p>
@@ -187,7 +211,7 @@ export function CreatePage({ active, dropped, onSettings, onCreated }: {
           )}
           <div className="button-row">
             <button className="primary" disabled={!photos.length || !services.length || !!busy} onClick={() => void drawCharacter()}>
-              <Sparkles size={16} /> {candidates.length ? "AI로 하나 더 그리기" : "AI로 도트 캐릭터 그리기"}
+              <Sparkles size={16} /> {candidates.length ? "AI로 하나 더 그리기" : `AI로 ${style === "dots" ? "도트" : "그림"} 캐릭터 그리기`}
             </button>
             <button disabled={!photos.length || !!busy} onClick={() => void ui.attempt(addCandidate(photos[0].pixels, "AI 없이 변환"))}>
               <Wand2 size={16} /> 첫 사진을 AI 없이 변환
@@ -227,7 +251,7 @@ export function CreatePage({ active, dropped, onSettings, onCreated }: {
           <section className="panel">
             <h2>3. 다듬고 저장하기</h2>
             {problem && <p className="muted">{problem}</p>}
-            {result && <MotionGrid motions={result} />}
+            {motions && <MotionGrid motions={motions} pixelated={style === "dots"} />}
             <div className="row">
               <span>
                 걷는 자세
@@ -237,28 +261,38 @@ export function CreatePage({ active, dropped, onSettings, onCreated }: {
                 <Sparkles size={16} /> {chosen.steps.length ? "다시 그리기" : "AI로 걷기 그리기"}
               </button>
             </div>
-            <div className="option">
-              <span>도트 높이<small>클수록 세밀하고, 작을수록 도트 느낌이 강합니다.</small></span>
-              <div className="button-row">
-                {HEIGHTS.map((h) => <button key={h} aria-pressed={h === height} onClick={() => setHeight(h)}>{h}px</button>)}
-              </div>
-            </div>
-            <div className="option">
-              <span>색 수</span>
-              <div className="button-row">
-                {COLORS.map((n) => <button key={n} aria-pressed={n === colors} onClick={() => setColors(n)}>{n}</button>)}
-              </div>
-            </div>
+            {style === "dots" ? (
+              <>
+                <div className="option">
+                  <span>도트 높이<small>클수록 세밀하고, 작을수록 도트 느낌이 강합니다.</small></span>
+                  <div className="button-row">
+                    {HEIGHTS.map((h) => <button key={h} aria-pressed={h === height} onClick={() => setHeight(h)}>{h}px</button>)}
+                  </div>
+                </div>
+                <div className="option">
+                  <span>색 수</span>
+                  <div className="button-row">
+                    {COLORS.map((n) => <button key={n} aria-pressed={n === colors} onClick={() => setColors(n)}>{n}</button>)}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <p className="muted">그림 느낌은 색을 줄이지 않고 높이 {ILLUSTRATION_HEIGHT}px 안팎의 원본 화질로 부드럽게 움직입니다.</p>
+            )}
             <Slider
               label="배경 지우기 강도" hint="배경이 남으면 높이고, 캐릭터가 지워지면 낮추세요."
               min={0} max={200} step={5} value={tolerance} onChange={setTolerance}
+            />
+            <MotionOptions
+              title="만들 동작" hint="×로 빼거나, 기본 동작을 다시 넣거나, 새 이름의 동작을 더할 수 있습니다. 대기는 뺄 수 없습니다."
+              value={selected} choices={choices} onChange={setSelected}
             />
             <label className="field">
               캐릭터 이름
               <input value={name} maxLength={80} placeholder="새 캐릭터" onChange={(e) => setName(e.target.value)} />
             </label>
             <div className="modal-actions">
-              <button className="primary" disabled={!result || !!busy} onClick={() => void finish()}>저장하고 편집하기</button>
+              <button className="primary" disabled={!motions || !!busy} onClick={() => void finish()}>저장하고 편집하기</button>
             </div>
           </section>
         )}

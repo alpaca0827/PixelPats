@@ -4,7 +4,9 @@ import { guessGrid } from "../features/editor/dialogs";
 import { standIn } from "./animation";
 import { makeMotions, type Shot } from "./motions";
 import { blank, drawShape, flipX, visibleRect } from "./pixels";
-import { ACTIONS, INTERACTIONS, newCharacter } from "./types";
+import {
+  ACTIONS, actionHint, actionLabel, addActionProblem, INTERACTIONS, isBuiltinAction, MAX_ACTIONS, MAX_CUSTOM_ACTION, newCharacter,
+} from "./types";
 
 const stand = drawShape(blank(20, 40), "rect", 0, 0, 19, 39, 1, [200, 90, 60, 255], true);
 /** 기준점에서 본 그림의 범위 */
@@ -77,4 +79,39 @@ it("그림이 없는 동작이 무엇을 대신 쓰는지 안다", () => {
   c.animations = [{ action: "idle", looped: true, frames: [{ image: "a", durationMs: 1, anchorX: 0, anchorY: 0 }] }];
   expect(standIn(c, "drag")).toBe("idle");
   expect(standIn(c, "walk")).toBeUndefined();
+  // 사용자 동작은 반응 그림을 거쳐 대기로 간다.
+  expect(standIn(c, "춤추기")).toBe("idle");
+  c.animations.push({ action: "react", looped: true, frames: [{ image: "b", durationMs: 1, anchorX: 0, anchorY: 0 }] });
+  expect(standIn(c, "춤추기")).toBe("react");
+});
+
+describe("사용자 동작", () => {
+  it("이름 규칙을 지킨다", () => {
+    expect(addActionProblem("", [])).toBeDefined();
+    expect(addActionProblem("   ", [])).toBeDefined();
+    expect(addActionProblem("춤추기", [])).toBeUndefined();
+    expect(addActionProblem("가".repeat(MAX_CUSTOM_ACTION), [])).toBeUndefined();
+    expect(addActionProblem("가".repeat(MAX_CUSTOM_ACTION + 1), [])).toBeDefined();
+    expect(addActionProblem("춤\n추기", [])).toBeDefined();
+    expect(addActionProblem("Idle", [])).toBeDefined();
+    expect(addActionProblem("춤추기", ["춤추기"])).toBeDefined();
+    expect(addActionProblem("Dance", ["dance"])).toBeDefined();
+    expect(addActionProblem("새 동작", Array.from({ length: MAX_ACTIONS - 1 }, (_, i) => `a${i}`))).toBeUndefined();
+    expect(addActionProblem("새 동작", Array.from({ length: MAX_ACTIONS }, (_, i) => `a${i}`))).toBeDefined();
+  });
+  it("기본 동작과 사용자 동작의 이름과 설명을 보여 준다", () => {
+    expect(isBuiltinAction("idle")).toBe(true);
+    expect(isBuiltinAction("춤추기")).toBe(false);
+    expect(actionLabel("laugh")).toBe("웃음");
+    expect(actionLabel("춤추기")).toBe("춤추기");
+    expect(actionHint("춤추기")).toContain("춤추기");
+    expect(actionHint("춤추기")).toContain("우클릭");
+  });
+  it("부드러운 그림으로도 모든 동작을 만든다", () => {
+    const smooth = makeMotions({ stand, smooth: true });
+    const hard = makeMotions({ stand });
+    for (const { id } of ACTIONS) expect(smooth[id].length).toBeGreaterThan(0);
+    expect(smooth.walk[0].pixels.data).not.toEqual(hard.walk[0].pixels.data);
+    expect(Object.keys(smooth)).toHaveLength(ACTIONS.length);
+  });
 });

@@ -2,13 +2,25 @@
 //! 필드를 추가할 때는 `#[serde(default)]`로 이전 데이터를 계속 읽을 수 있게 한다.
 
 use crate::error::{Error, Result};
+use serde::de::{self, Deserializer};
+use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
+use std::borrow::Borrow;
 
 pub const MAX_FRAMES: usize = 1000;
 pub const MAX_IMAGE_SIDE: u32 = 2048;
+/// 사용자가 붙이는 동작 이름의 최대 글자 수. `src/lib/types.ts`의 MAX_CUSTOM_ACTION과 같다.
+pub const MAX_ACTION_CHARS: usize = 24;
+/// 한 캐릭터가 가질 수 있는 동작의 최대 개수. 우클릭 메뉴 항목 번호가 겹치지 않게 여유를 둔다.
+pub const MAX_ACTIONS: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// 기본 동작 이름. 사용자 동작은 이 이름과 겹칠 수 없다.
+pub const BUILTIN_ACTION_NAMES: [&str; 16] = [
+    "idle", "walk", "run", "sit", "sleep", "climb", "ceiling", "fall", "land", "drag", "react",
+    "shy", "laugh", "scorn", "curious", "notice",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Action {
     Idle,
     Walk,
@@ -27,11 +39,71 @@ pub enum Action {
     Scorn,
     Curious,
     Notice,
+    /// 사용자가 이름을 붙여 만든 동작. 우클릭 메뉴에서 시키면 한 번 재생한다.
+    Custom(String),
+}
+
+fn valid_custom_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_ACTION_CHARS
+        && !name.chars().any(|c| c.is_control())
 }
 
 impl Action {
+    pub fn parse(text: &str) -> Option<Action> {
+        match text {
+            "idle" => Some(Action::Idle),
+            "walk" => Some(Action::Walk),
+            "run" => Some(Action::Run),
+            "sit" => Some(Action::Sit),
+            "sleep" => Some(Action::Sleep),
+            "climb" => Some(Action::Climb),
+            "ceiling" => Some(Action::Ceiling),
+            "fall" => Some(Action::Fall),
+            "land" => Some(Action::Land),
+            "drag" => Some(Action::Drag),
+            "react" => Some(Action::React),
+            "shy" => Some(Action::Shy),
+            "laugh" => Some(Action::Laugh),
+            "scorn" => Some(Action::Scorn),
+            "curious" => Some(Action::Curious),
+            "notice" => Some(Action::Notice),
+            other => {
+                let name = other.trim();
+                let lower = name.to_ascii_lowercase();
+                if BUILTIN_ACTION_NAMES.contains(&lower.as_str()) {
+                    // 대소문자만 다른 기본 동작 이름도 사용자 동작으로 받지 않는다.
+                    return None;
+                }
+                valid_custom_name(name).then(|| Action::Custom(name.to_string()))
+            }
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Action::Idle => "idle",
+            Action::Walk => "walk",
+            Action::Run => "run",
+            Action::Sit => "sit",
+            Action::Sleep => "sleep",
+            Action::Climb => "climb",
+            Action::Ceiling => "ceiling",
+            Action::Fall => "fall",
+            Action::Land => "land",
+            Action::Drag => "drag",
+            Action::React => "react",
+            Action::Shy => "shy",
+            Action::Laugh => "laugh",
+            Action::Scorn => "scorn",
+            Action::Curious => "curious",
+            Action::Notice => "notice",
+            Action::Custom(name) => name,
+        }
+    }
+
     /// 해당 동작의 애니메이션이 없을 때 대신 쓸 동작.
-    pub fn fallback(self) -> Option<Action> {
+    pub fn fallback(&self) -> Option<Action> {
         match self {
             Action::Idle => None,
             Action::Run | Action::Climb => Some(Action::Walk),
@@ -41,16 +113,39 @@ impl Action {
             Action::Shy | Action::Laugh | Action::Scorn | Action::Curious | Action::Notice => {
                 Some(Action::React)
             }
+            Action::Custom(_) => Some(Action::React),
             _ => Some(Action::Idle),
         }
     }
 
-    /// 우클릭 메뉴에서 시키는 상호작용 동작인지. 그림이 없어도 메뉴에는 보인다.
-    pub fn is_interaction(self) -> bool {
+    /// 우클릭 메뉴에서 시키는 상호작용 동작인지. 스스로 고르지 않는다.
+    pub fn is_interaction(&self) -> bool {
         matches!(
             self,
-            Action::Shy | Action::Laugh | Action::Scorn | Action::Curious | Action::Notice
+            Action::Shy
+                | Action::Laugh
+                | Action::Scorn
+                | Action::Curious
+                | Action::Notice
+                | Action::Custom(_)
         )
+    }
+}
+
+impl Serialize for Action {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for Action {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Action::parse(&text).ok_or_else(|| {
+            de::Error::custom(format!(
+                "동작 이름은 기본 동작과 겹치지 않는 {MAX_ACTION_CHARS}자 이하의 이름이어야 합니다."
+            ))
+        })
     }
 }
 
@@ -181,17 +276,18 @@ fn clamp(v: &mut f64, lo: f64, hi: f64, default: f64) {
 }
 
 impl Character {
-    pub fn animation(&self, action: Action) -> Option<&Animation> {
+    pub fn animation(&self, action: impl Borrow<Action>) -> Option<&Animation> {
+        let action = action.borrow();
         self.animations
             .iter()
-            .find(|a| a.action == action && !a.frames.is_empty())
+            .find(|a| a.action == *action && !a.frames.is_empty())
     }
 
     /// 대체 규칙을 따라 실제로 재생할 애니메이션을 찾는다.
-    pub fn resolve(&self, action: Action) -> Option<&Animation> {
-        let mut next = Some(action);
+    pub fn resolve(&self, action: impl Borrow<Action>) -> Option<&Animation> {
+        let mut next = Some(action.borrow().clone());
         while let Some(a) = next {
-            if let Some(anim) = self.animation(a) {
+            if let Some(anim) = self.animation(&a) {
                 return Some(anim);
             }
             next = a.fallback();
@@ -230,8 +326,28 @@ impl Character {
                 "프레임은 모두 합쳐 {MAX_FRAMES}개까지 쓸 수 있습니다."
             )));
         }
+        if self.animations.len() > MAX_ACTIONS {
+            return Err(Error::invalid(format!(
+                "동작은 {MAX_ACTIONS}개까지 쓸 수 있습니다."
+            )));
+        }
+        for a in &mut self.animations {
+            if let Action::Custom(name) = &mut a.action {
+                *name = name.trim().to_string();
+                let lower = name.to_ascii_lowercase();
+                if !valid_custom_name(name) || BUILTIN_ACTION_NAMES.contains(&lower.as_str()) {
+                    return Err(Error::invalid(format!(
+                        "동작 이름은 기본 동작과 겹치지 않는 {MAX_ACTION_CHARS}자 이하의 이름이어야 합니다."
+                    )));
+                }
+            }
+        }
         for (i, a) in self.animations.iter().enumerate() {
-            if self.animations[..i].iter().any(|b| b.action == a.action) {
+            let name = a.action.name().to_ascii_lowercase();
+            if self.animations[..i]
+                .iter()
+                .any(|b| b.action.name().to_ascii_lowercase() == name)
+            {
                 return Err(Error::invalid(
                     "같은 동작의 애니메이션이 두 개 이상 있습니다.",
                 ));

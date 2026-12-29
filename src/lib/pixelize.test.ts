@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { animate } from "../features/create/build";
-import { cutout, KEYS, lean, pickKey, squash, toSprites } from "./pixelize";
+import { animate, illustrate, selectMotions } from "../features/create/build";
+import { cutout, KEYS, lean, leanSmooth, pickKey, resampleSmooth, squash, squashSmooth, toSmoothSprites, toSprites } from "./pixelize";
 import { blank, getPixel, type Pixels, type Rgba } from "./pixels";
 
 const BG: Rgba = [255, 0, 255, 255];
@@ -70,12 +70,63 @@ describe("pixelize", () => {
   });
   it("걷는 자세가 있으면 그 그림을, 없으면 기울인 그림을 쓴다", () => {
     const base = cutout(figure(), 90);
-    const drawn = animate(base, [cutout(figure(20), 90), cutout(figure(25), 90)], 64, 16).walk!;
-    const local = animate(base, [], 64, 16).walk!;
-    for (const walk of [drawn, local]) {
+    const walks = [
+      animate(base, [cutout(figure(20), 90), cutout(figure(25), 90)], 64, 16).walk!,
+      animate(base, [], 64, 16).walk!,
+    ];
+    for (const walk of walks) {
       expect(walk).toHaveLength(4);
       expect(walk[0].pixels.data).not.toEqual(walk[2].pixels.data);
       expect(walk[1].pixels).toBe(walk[3].pixels);
     }
+  });
+});
+
+describe("부드러운 그림", () => {
+  it("투명한 가장자리에 섞을 때 색이 검게 물들지 않는다", () => {
+    const p = blank(2, 1);
+    p.data.set([255, 0, 0, 255], 0);
+    p.data.set([0, 0, 255, 0], 4);
+    const [out] = [resampleSmooth(p, 1, 1)];
+    expect(getPixel(out, 0, 0)).toEqual([255, 0, 0, 128]);
+  });
+  it("색을 줄이지 않고 줄이며 높이와 발을 맞춘다", () => {
+    const p = blank(40, 60);
+    for (let y = 0; y < 60; y++) {
+      for (let x = 10; x < 30; x++) p.data.set([12, 34, 56, 255], (y * 40 + x) * 4);
+    }
+    const [out] = toSmoothSprites([p], 30);
+    expect(out.height).toBe(30);
+    const solid = Array.from({ length: out.width }, (_, x) => getPixel(out, x, 29)).find((c) => c[3] === 255);
+    expect(solid).toEqual([12, 34, 56, 255]);
+  });
+  it("경계를 부드럽게 섞고 발은 제자리에 둔다", () => {
+    const p = blank(8, 8);
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 4; x++) p.data.set([255, 0, 0, 255], (y * 8 + x) * 4);
+      for (let x = 4; x < 8; x++) p.data.set([0, 0, 255, 255], (y * 8 + x) * 4);
+    }
+    const row = (q: Pixels, y: number) => q.data.slice(y * q.width * 4, (y + 1) * q.width * 4);
+    const squashed = squashSmooth(p, 2);
+    expect(row(squashed, 7)).toEqual(row(p, 7));
+    expect(row(squashed, 0).every((v) => v === 0)).toBe(true);
+    // 가장자리를 넘어선 곳도 두 색이 섞여 나온다.
+    const leaned = leanSmooth(p, 2);
+    expect(getPixel(leaned, 0, 0)).toEqual([0, 0, 0, 0]);
+    const blend = getPixel(leaned, 5, 1);
+    expect(blend[0]).toBeGreaterThan(0);
+    expect(blend[2]).toBeGreaterThan(0);
+    expect(blend[3]).toBe(255);
+    expect(row(leaned, 7)).toEqual(row(p, 7));
+  });
+  it("일러스트 동작을 만들고 고른 것만 남긴다", () => {
+    const base = cutout(figure(), 90);
+    const all = illustrate(base, [], 64);
+    for (const id of ["idle", "walk", "laugh"] as const) expect(all[id]!.length).toBeGreaterThan(0);
+    expect(all.walk![0].pixels.data).not.toEqual(animate(base, [], 64, 16).walk![0].pixels.data);
+    const picked = selectMotions(all, ["notice", "walk", "춤추기"]);
+    expect(Object.keys(picked)).toEqual(["walk", "notice", "춤추기"]);
+    expect(picked["춤추기"]).toBe(all.laugh);
+    expect(selectMotions(all, ["춤추기"], "react")["춤추기"]).toBe(all.react);
   });
 });

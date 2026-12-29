@@ -383,6 +383,7 @@ pub fn create(store: &Store) -> Result<Character> {
     let animations = animations()
         .into_iter()
         .map(|(action, (anchor_x, anchor_y), frames)| {
+            let looped = action != Action::Land;
             let frames = frames
                 .into_iter()
                 .map(|(img, duration_ms)| {
@@ -397,7 +398,7 @@ pub fn create(store: &Store) -> Result<Character> {
                 .collect::<Result<_>>()?;
             Ok(Animation {
                 action,
-                looped: action != Action::Land,
+                looped,
                 frames,
             })
         })

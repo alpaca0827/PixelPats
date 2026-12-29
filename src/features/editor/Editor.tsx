@@ -1,9 +1,9 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  ArrowLeft, BoxSelect, CaretsToAxisDashedHorizontal, CaretsToAxisDashedVertical, Circle, Contrast, Crosshair, Eraser,
+  ArrowLeft, BoxSelect, Brush, CaretsToAxisDashedHorizontal, CaretsToAxisDashedVertical, Circle, Contrast, Crosshair, Eraser,
   Grid3x3, ImagePlus, Keyboard, Layers, Move, PaintBucket, Palette, Pause, Pencil, Pipette, Play, Plus, Redo2, Save, Scaling,
-  Slash, Square, SquareSplitHorizontal, Undo2, WandSparkles, ZoomIn, ZoomOut,
+  Slash, Square, SquareSplitHorizontal, Undo2, WandSparkles, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Player } from "../../components/Player";
@@ -11,11 +11,15 @@ import { NumberField, Toggle, useUi } from "../../components/ui";
 import { standIn } from "../../lib/animation";
 import { api } from "../../lib/api";
 import { decode, isImagePath, loadPixels, peekPixels, readDropped, storePixels } from "../../lib/images";
-import { makeMotions } from "../../lib/motions";
+import { makeMotions, type Motions } from "../../lib/motions";
+import { resampleSmooth } from "../../lib/pixelize";
 import {
   blank, crop, erase, flipX, flipY, place, replaceColor, resample, usedColors, visibleRect, type Pixels, type Rect,
 } from "../../lib/pixels";
-import { ACTIONS, type Action, type Animation, type Character, type Frame } from "../../lib/types";
+import {
+  ACTIONS, actionHint, actionLabel, addActionProblem, isBuiltinAction, MAX_ACTIONS,
+  type Action, type Animation, type Character, type Frame,
+} from "../../lib/types";
 import { storeMotions } from "../create/build";
 import { BehaviorPanel } from "./BehaviorPanel";
 import { HelpDialog, MAX_SIDE, RecolorDialog, ResizeDialog, SheetDialog, SizeDialog, type Resize, type Scope } from "./dialogs";
@@ -25,10 +29,12 @@ import { useHistory } from "./useHistory";
 
 const ZOOMS = [0.25, 0.5, 1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 32, 48];
 const SIZES = [1, 2, 3, 4, 6, 8, 12, 16, 32, 64];
+const OPACITIES = [1, 0.75, 0.5, 0.25, 0.1];
 const MODE_KEY = "editor-mode";
 
 const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode; pro?: boolean; hint: string }[] = [
   { id: "pencil", label: "연필", key: "b", icon: <Pencil size={18} />, hint: "끌어서 그립니다. 오른쪽 버튼으로 끌면 지워집니다." },
+  { id: "brush", label: "부드러운 붓", key: "p", icon: <Brush size={18} />, hint: "둥근 붓으로 부드럽게 칠합니다. 오른쪽 버튼으로 끌면 부드럽게 지워집니다." },
   { id: "eraser", label: "지우개", key: "e", icon: <Eraser size={18} />, hint: "끌어서 지웁니다." },
   { id: "fill", label: "채우기", key: "g", icon: <PaintBucket size={18} />, hint: "누른 곳과 이어진 같은 색을 채웁니다." },
   { id: "picker", label: "색 추출", key: "i", icon: <Pipette size={18} />, hint: "그림에서 색을 골라 옵니다. 다른 도구에서도 Alt를 누르고 누르면 됩니다." },
@@ -42,9 +48,16 @@ const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode; pro?: bool
 const SWATCHES = [
   "#2b1b26", "#ffffff", "#8b8794", "#d97757", "#ee9c76", "#f2c14e", "#6fbf73", "#428a58", "#4e9ed9", "#7a6ad8", "#e07aa8", "#7b4b3a",
 ];
-const labelOf = (id: Action) => ACTIONS.find((a) => a.id === id)!.label;
 const emptyAnimation = (action: Action): Animation => ({ action, looped: action !== "land", frames: [] });
 const countOf = (c: Character, action: Action) => c.animations.find((a) => a.action === action)?.frames.length ?? 0;
+/** 기본 동작은 기본 순서대로, 사용자 동작은 기존 순서를 지켜 뒤에 둔다. */
+function orderAnimations(list: Animation[]): Animation[] {
+  const by = new Map(list.map((a) => [a.action, a]));
+  return [
+    ...ACTIONS.flatMap(({ id }) => (by.has(id) ? [by.get(id)!] : [])),
+    ...[...by.values()].filter((a) => !isBuiltinAction(a.action)),
+  ];
+}
 
 /** 기준점은 바닥에서는 발밑, 벽에서는 벽 쪽 끝, 천장에서는 위쪽 끝이다. */
 function anchorFor(action: Action, r: Rect, facing: Character["facing"]) {
@@ -68,6 +81,8 @@ export function Editor({ initial, onClose }: Props) {
   const [tool, setTool] = useState<Tool>("pencil");
   const [color, setColor] = useState("#d97757");
   const [size, setSize] = useState(1);
+  const [opacity, setOpacity] = useState(1);
+  const [newActionName, setNewActionName] = useState("");
   const [filled, setFilled] = useState(false);
   const [everywhere, setEverywhere] = useState(false);
   const [symmetry, setSymmetry] = useState(false);
@@ -93,15 +108,29 @@ export function Editor({ initial, onClose }: Props) {
   /** 그림 저장은 비동기라, 프레임을 바꾸는 모든 작업을 순서대로 하나씩 처리한다. */
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
+  const anims = useMemo(() => orderAnimations(c.animations), [c.animations]);
   const anim = c.animations.find((a) => a.action === action) ?? emptyAnimation(action);
   const index = Math.min(selected, Math.max(anim.frames.length - 1, 0));
   const frame = anim.frames[index] as Frame | undefined;
   // 시트나 빈 그림판으로 시작한 캐릭터는 고치지 않았어도 아직 저장된 적이 없다.
   const unsaved = (v: Character) => v !== history.saved || !v.id;
   const dirty = unsaved(c);
-  const current = ACTIONS.find((a) => a.id === action)!;
-  const missing = ACTIONS.filter((a) => !countOf(c, a.id)).map((a) => a.id);
+  const current = { label: actionLabel(action), hint: actionHint(action) };
+  /** 지금 있는 동작 중 그림이 아직 없는 것. 사용자 동작도 여기 들어간다. */
+  const missing = anims.filter((a) => a.action !== "idle" && !a.frames.length).map((a) => a.action);
+  const availableBuiltin = ACTIONS.filter((a) => !anims.some((x) => x.action === a.id));
+  const existingActions = anims.map((a) => a.action);
+  const newActionProblem = newActionName.trim() ? addActionProblem(newActionName, existingActions) : undefined;
   const shownTool = TOOLS.find((t) => t.id === tool)!;
+
+  // 동작을 지웠거나 다른 캐릭터에서 시작해 지금 동작이 없으면 첫 동작으로 옮긴다.
+  useEffect(() => {
+    if (anims.length && !anims.some((a) => a.action === action)) {
+      setAction(anims[0].action);
+      setSelected(0);
+      setSelection(undefined);
+    }
+  }, [anims, action]);
 
   const enqueue = (job: () => unknown) => {
     const next = queue.current.then(() => ui.attempt((async () => job())()));
@@ -126,16 +155,56 @@ export function Editor({ initial, onClose }: Props) {
   };
 
   const patch = useCallback((p: Partial<Character>, merge?: string) => history.update((v) => ({ ...v, ...p }), merge), [history.update]);
-  /** 동작들을 바꾼다. 순서를 고정해 저장 결과가 편집 순서에 따라 달라지지 않게 한다. */
+  /** 동작들을 바꾼다. 기본 동작은 기본 순서대로, 사용자 동작은 지금 순서대로 둔다. */
   const updateAnims = (targets: Action[], fn: (a: Animation) => Animation, merge?: string) =>
-    history.update((v) => ({
-      ...v,
-      animations: ACTIONS.flatMap(({ id }) => {
-        const found = v.animations.find((a) => a.action === id);
-        return targets.includes(id) ? [fn(found ?? emptyAnimation(id))] : found ? [found] : [];
-      }),
-    }), merge);
+    history.update((v) => {
+      const by = new Map(v.animations.map((a) => [a.action, a]));
+      for (const id of targets) by.set(id, fn(by.get(id) ?? emptyAnimation(id)));
+      return { ...v, animations: orderAnimations([...by.values()]) };
+    }, merge);
   const updateAnim = (fn: (a: Animation) => Animation, merge?: string) => updateAnims([action], fn, merge);
+  /** 아직 없는 동작을 빈 상태로 더하고 그 동작을 연다. */
+  const addAction = (target: Action) => {
+    if (existingActions.includes(target)) {
+      goTo(target, 0);
+      return;
+    }
+    if (existingActions.length >= MAX_ACTIONS) {
+      ui.toast(`동작은 ${MAX_ACTIONS}개까지 쓸 수 있습니다.`, "error");
+      return;
+    }
+    void enqueue(() => {
+      updateAnims([target], (a) => a);
+      goTo(target, 0);
+    });
+  };
+  /** 동작을 지운다. 프레임이 있으면 먼저 물어본다. 대기는 지울 수 없다. */
+  const removeAction = async (target: Action) => {
+    if (target === "idle") return;
+    const frames = countOf(c, target);
+    if (frames) {
+      const ok = await ui.confirm({
+        title: `'${actionLabel(target)}' 동작을 지울까요?`,
+        body: `이 동작의 프레임 ${frames}개가 함께 사라집니다.`,
+        action: "지우기",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    await enqueue(() => {
+      const list = orderAnimations(history.current().animations);
+      const at = list.findIndex((a) => a.action === target);
+      const next = list[at + 1]?.action ?? list[at - 1]?.action ?? "idle";
+      history.update((v) => ({ ...v, animations: v.animations.filter((a) => a.action !== target) }));
+      if (action === target) goTo(next, 0);
+    });
+  };
+  const addNewAction = () => {
+    if (addActionProblem(newActionName, existingActions)) return;
+    const target = newActionName.trim();
+    setNewActionName("");
+    addAction(target);
+  };
   const updateFrame = (p: Partial<Frame>, merge?: string) =>
     updateAnim((a) => ({ ...a, frames: a.frames.map((f, i) => (i === index ? { ...f, ...p } : f)) }), merge);
 
@@ -270,7 +339,7 @@ export function Editor({ initial, onClose }: Props) {
     void rewrite(
       scope,
       (p) => {
-        if (r.stretch) return resample(p, r.width, r.height);
+        if (r.stretch) return c.pixelated ? resample(p, r.width, r.height) : resampleSmooth(p, r.width, r.height);
         const [x, y] = offset(p);
         return crop(p, { x: -x, y: -y, width: r.width, height: r.height });
       },
@@ -340,12 +409,19 @@ export function Editor({ initial, onClose }: Props) {
       const box = p && visibleRect(p);
       if (!source || !p || !box) throw new Error("먼저 '대기' 동작에 캐릭터를 그려 주세요. 그 그림으로 나머지를 만듭니다.");
       const motions = makeMotions({
-        stand: crop(p, box), anchorX: source.anchorX - box.x, lift: source.anchorY - box.y - box.height, facing: now.facing,
+        stand: crop(p, box), anchorX: source.anchorX - box.x, lift: source.anchorY - box.y - box.height,
+        facing: now.facing, smooth: !now.pixelated,
       });
-      const made = await storeMotions(Object.fromEntries(targets.map((t) => [t, motions[t]])));
+      // 사용자 동작은 웃음 동작을 바탕으로 만든다.
+      const picked: Motions = {};
+      for (const t of targets) {
+        const shots = isBuiltinAction(t) ? motions[t] : motions.laugh;
+        if (shots?.length) picked[t] = shots;
+      }
+      const made = await storeMotions(picked);
       updateAnims(targets, (a) => made.find((m) => m.action === a.action) ?? a);
       setSelected(0);
-      ui.toast(targets.length > 1 ? `동작 ${targets.length}개를 만들었습니다. 왼쪽에서 하나씩 확인해 보세요.` : `'${labelOf(targets[0])}' 동작을 만들었습니다.`);
+      ui.toast(targets.length > 1 ? `동작 ${targets.length}개를 만들었습니다. 왼쪽에서 하나씩 확인해 보세요.` : `'${actionLabel(targets[0])}' 동작을 만들었습니다.`);
     });
     setBusy(false);
   };
@@ -512,7 +588,7 @@ export function Editor({ initial, onClose }: Props) {
     <button key={s} style={{ background: s }} title={s} aria-label={`색 ${s}`} aria-pressed={s === color} onClick={() => pickColor(s)} />
   );
   const extra = used.filter((s) => !SWATCHES.includes(s));
-  const filledActions = ACTIONS.filter((a) => a.id !== action && countOf(c, a.id));
+  const filledActions = anims.filter((a) => a.action !== action && a.frames.length).map((a) => a.action);
   const other = standIn(c, action);
   const canFill = countOf(c, "idle") > 0;
 
@@ -543,20 +619,49 @@ export function Editor({ initial, onClose }: Props) {
       ) : (
         <div className="workspace">
           <aside className="actions">
-            {ACTIONS.map((a) => {
-              const first = c.animations.find((x) => x.action === a.id)?.frames[0];
-              return (
-                <button key={a.id} title={a.hint} aria-current={a.id === action} onClick={() => goTo(a.id, 0)}>
-                  <span className="mini">{first ? <Thumb hash={first.image} /> : <Plus size={14} />}</span>
-                  <span>{a.label}</span><small>{countOf(c, a.id) || ""}</small>
+            {anims.map((a) => (
+              <div className="action-item" key={a.action}>
+                <button className="action-main" title={actionHint(a.action)} aria-current={a.action === action} onClick={() => goTo(a.action, 0)}>
+                  <span className="mini">{a.frames[0] ? <Thumb hash={a.frames[0].image} pixelated={c.pixelated} /> : <Plus size={14} />}</span>
+                  <span>{actionLabel(a.action)}</span><small>{a.frames.length || ""}</small>
                 </button>
-              );
-            })}
-            {missing.some((a) => a !== "idle") && (
-              <button className="fill" disabled={!canFill || busy} title="대기 그림으로 아직 없는 동작을 모두 만듭니다" onClick={() => void autoFill(missing)}>
+                {a.action !== "idle" && (
+                  <button
+                    className="action-remove" title={`'${actionLabel(a.action)}' 동작 지우기`}
+                    aria-label={`'${actionLabel(a.action)}' 동작 지우기`} onClick={() => void removeAction(a.action)}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+            {missing.length > 0 && (
+              <button className="fill" disabled={!canFill || busy} title="대기 그림으로 아직 그림이 없는 동작을 모두 만듭니다" onClick={() => void autoFill(missing)}>
                 <WandSparkles size={16} /> 빈 동작 {missing.length}개<br />자동으로 채우기
               </button>
             )}
+            <div className="action-add">
+              {availableBuiltin.length > 0 && (
+                <select
+                  aria-label="기본 동작 추가" value="" disabled={existingActions.length >= MAX_ACTIONS}
+                  title={existingActions.length >= MAX_ACTIONS ? `동작은 ${MAX_ACTIONS}개까지 쓸 수 있습니다.` : undefined}
+                  onChange={(e) => { addAction(e.target.value as Action); e.target.value = ""; }}
+                >
+                  <option value="" disabled>기본 동작 추가…</option>
+                  {availableBuiltin.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                </select>
+              )}
+              <form onSubmit={(e) => { e.preventDefault(); addNewAction(); }}>
+                <input
+                  aria-label="새 동작 이름" placeholder="새 동작 (예: 춤추기)" value={newActionName}
+                  onChange={(e) => setNewActionName(e.target.value)}
+                />
+                <button type="submit" disabled={!newActionName.trim() || !!newActionProblem} title="새 이름의 동작을 더합니다">
+                  <Plus size={14} /> 추가
+                </button>
+              </form>
+              {newActionProblem && <small className="field-error">{newActionProblem}</small>}
+            </div>
           </aside>
 
           <section className="canvas-area">
@@ -570,6 +675,11 @@ export function Editor({ initial, onClose }: Props) {
               <select aria-label="붓 크기" title="붓 크기 ( [ 와 ] )" value={size} onChange={(e) => setSize(Number(e.target.value))}>
                 {SIZES.map((n) => <option key={n} value={n}>{n}px</option>)}
               </select>
+              {tool === "brush" && (
+                <select aria-label="붓 불투명도" title="붓 불투명도" value={opacity} onChange={(e) => setOpacity(Number(e.target.value))}>
+                  {OPACITIES.map((n) => <option key={n} value={n}>{Math.round(n * 100)}%</option>)}
+                </select>
+              )}
               {pro && (tool === "rect" || tool === "ellipse") && <button aria-pressed={filled} onClick={() => setFilled(!filled)}>속 채우기</button>}
               {pro && tool === "fill" && <button aria-pressed={everywhere} title="이어지지 않은 곳의 같은 색도 모두 바꿉니다" onClick={() => setEverywhere(!everywhere)}>떨어진 곳도</button>}
               {pro && button("좌우 대칭으로 그리기", <SquareSplitHorizontal size={18} />, () => setSymmetry(!symmetry), { pressed: symmetry })}
@@ -597,6 +707,7 @@ export function Editor({ initial, onClose }: Props) {
                   pixels={pixels} onion={onionOn ? onion : []} anchor={{ x: frame.anchorX, y: frame.anchorY }}
                   surface={action === "climb" ? "wall" : action === "ceiling" ? "ceiling" : "floor"} showAnchor={pro}
                   selection={selection} tool={tool} color={color} size={size} filled={filled} everywhere={everywhere} symmetry={symmetry}
+                  opacity={opacity} smooth={!c.pixelated}
                   zoom={zoom} grid={grid} light={light} status={status}
                   onStroke={commitPixels} onPick={pickColor} onSelect={select} onLift={lift} onDrop={drop}
                   onAnchor={(anchorX, anchorY) => updateFrame({ anchorX, anchorY })}
@@ -605,7 +716,7 @@ export function Editor({ initial, onClose }: Props) {
                 <div className="empty">
                   <h2>'{current.label}' 동작의 그림이 없습니다</h2>
                   <p>{current.hint}</p>
-                  <p>{other ? `지금은 '${labelOf(other)}' 그림을 대신 씁니다.` : action === "idle" ? "가장 먼저 그려야 하는 동작입니다." : "그림을 넣기 전에는 이 동작을 하지 않습니다."}</p>
+                  <p>{other ? `지금은 '${actionLabel(other)}' 그림을 대신 씁니다.` : action === "idle" ? "가장 먼저 그려야 하는 동작입니다." : "그림을 넣기 전에는 이 동작을 하지 않습니다."}</p>
                   {canFill && <button className="primary" disabled={busy} onClick={() => void autoFill([action])}><WandSparkles size={16} /> 대기 그림으로 자동으로 만들기</button>}
                   <div className="button-row">
                     <button onClick={() => (canFill ? void enqueue(async () => { const f = history.current().animations.find((a) => a.action === "idle")!.frames[0]; updateAnim((a) => ({ ...a, frames: [{ ...f }] })); }) : setDialog("size"))}>
@@ -622,7 +733,7 @@ export function Editor({ initial, onClose }: Props) {
               {pixels && <span>{pixels.width}×{pixels.height}</span>}
             </div>
             <Timeline
-              frames={anim.frames} index={index} detailed={pro} onSelect={(i) => goTo(action, i)} onMove={(a, b) => void move(a, b)}
+              frames={anim.frames} index={index} detailed={pro} pixelated={c.pixelated} onSelect={(i) => goTo(action, i)} onMove={(a, b) => void move(a, b)}
               onBlank={() => (pixels ? void addTo(action, [blank(pixels.width, pixels.height)]) : setDialog("size"))}
               onImages={() => files.current?.click()} onSheet={() => sheetFile.current?.click()}
               onDuplicate={() => void duplicate()} onDelete={() => void remove()}
@@ -663,7 +774,7 @@ export function Editor({ initial, onClose }: Props) {
             {pro && filledActions.length > 0 && (
               <select aria-label="다른 동작의 프레임 가져오기" value="" onChange={(e) => void copyFrom(e.target.value as Action)}>
                 <option value="" disabled>다른 동작의 프레임 가져오기…</option>
-                {filledActions.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                {filledActions.map((a) => <option key={a} value={a}>{actionLabel(a)}</option>)}
               </select>
             )}
           </aside>
@@ -678,7 +789,9 @@ export function Editor({ initial, onClose }: Props) {
       {dialog === "help" && <HelpDialog onClose={() => setDialog(undefined)} />}
       {sheet && (
         <SheetDialog
-          sheet={sheet} action={action} onClose={() => setSheet(undefined)}
+          sheet={sheet} action={action}
+          actions={[...ACTIONS.map((a) => a.id), ...anims.filter((a) => !isBuiltinAction(a.action)).map((a) => a.action)]}
+          onClose={() => setSheet(undefined)}
           onDone={(groups) => { setSheet(undefined); for (const [target, list] of groups) void addTo(target, list); }}
         />
       )}
